@@ -48,6 +48,8 @@ impl WorkspaceServices for GraphFixture {
                     dangling: id.starts_with("dangling:"),
                     x: None,
                     y: None,
+                    lang: None,
+                    rank: None,
                 })
                 .collect(),
             edges: vec![],

@@ -1,0 +1,19 @@
+[package]
+name = "lapis-graph"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "The vault graph snapshot contract: nodes, edges, and the node cap shared by Lapis and Phantom."
+license = "MIT"
+repository = "https://github.com/Hedronite/lapis-lattice"
+homepage = "https://github.com/Hedronite/lapis-lattice"
+documentation = "https://docs.rs/lapis-graph"
+readme = "README.md"
+keywords = ["graph", "vault", "markdown", "snapshot"]
+categories = ["data-structures"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
