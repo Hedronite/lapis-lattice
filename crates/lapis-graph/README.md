@@ -1,7 +1,6 @@
 # lapis-graph
 
-The graph snapshot contract shared by [Lapis](https://github.com/Hedronite/lapis-lattice)
-and [Phantom](https://github.com/Hedronite/phantom): one JSON document, one
+The graph snapshot contract shared by Lapis and Phantom: one JSON document, one
 renderer, no converter.
 
 A snapshot is a flat list of nodes and edges. Lapis fills the vault fields
