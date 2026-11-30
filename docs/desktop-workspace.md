@@ -78,7 +78,13 @@ Graph in the sidebar, or Ctrl/Cmd+Shift+G, opens the graph inside the workspace.
 
 Global and Local share one snapshot; Local follows the active note at depth 1–8. Hover shows a bounded text preview. Tab/Shift+Tab selects visible nodes and Enter opens the selection. Arrow keys pan; wheel or +/- zoom; 0 fits. Drag a node to pin it, right-click to release it, or use Unpin. Query, domain, unresolved-link and orphan filters, query color groups, Refresh graph and Reset filters are available above the canvas. A hidden graph stops animation and discards outdated load/preview callbacks; returning to it reuses the snapshot and camera. Successful saves invalidate its snapshot after reindexing.
 
-Code-graph overlays come from Phantom: discovery looks up `phantom-fractal` only, never `fract`, and when it is absent `lapis desktop --check` prints `Phantom not found` and exits 0 while the desktop shows an empty overlay.
+### Phantom and the code graph
+
+Code-graph overlays come from Phantom. Discovery looks up an executable named `phantom-fractal` only, never `fract`, and when it is absent `lapis desktop --check` prints `Phantom not found` and exits 0 while the desktop shows an empty overlay.
+
+The supported setup for the desktop is a local binary: put `phantom-fractal` on `PATH`, or set `LAPIS_PHANTOM_BINARY` to an absolute path. Give the binary its own data directory with `PHANTOM_FRACTAL_DATA`; that variable reaches the child, and so do `PHANTOM_NU`, `PHANTOM_EXPECTED_HEAD` and `PHANTOM_EXPECTED_DIRTY`, the settings the binary reads. Everything else is cleared from the child's environment, tokens included, whatever its name.
+
+A remote ssh wrapper is not the supported path, and two measured limits say why. Lapis gives one call a fixed five-second `TIMEOUT`; against a host at load 67, two of six `phantom-fractal --json version` calls finished in 5.96 s and 7.89 s, so they were stopped. And the re-check before every spawn requires the file to be named `phantom-fractal`, so a wrapper named otherwise is refused. A wrapper does authenticate when the key is a file, because `HOME` and `PATH` pass and OpenSSH finds `~` through the password database; it fails only for an agent-only key, since `SSH_AUTH_SOCK` is cleared, and then it fails fast with `Permission denied (publickey)`.
 
 This remains a development checkpoint. Graph state is retained while the workspace runs, but is not yet persisted across launches. Native Linux, dense graph readability, full mouse/keyboard accessibility and measured frame/memory budgets remain acceptance work.
 

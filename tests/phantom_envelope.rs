@@ -241,18 +241,33 @@ fn g0c_failed_recheck_does_not_spawn() {
 
 // ------------------------------------------------------- bounded child
 
-/// A stub `phantom-fractal` with `body` after the shebang.
+/// A stub `phantom-fractal` with `body` after the shebang. Every stub answers
+/// `--warm` at once, so a test that times a short budget can pay the first-exec
+/// cost of a freshly written file before it starts.
 fn script(name: &str, body: &str) -> PathBuf {
     let bin = temp_dir(name).join(discover::BINARY);
-    std::fs::write(&bin, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::write(&bin, format!("#!/bin/sh\n[ \"$1\" = --warm ] && exit 0\n{body}\n")).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     bin
+}
+
+/// Pay a freshly written stub's first exec. On macOS that check queues under
+/// concurrency (seconds at 16-way); a second exec of the same file starts in
+/// about ten milliseconds, so the budget below is the behaviour under test and
+/// not the harness's first-run cost.
+fn warm(bin: &Path) {
+    let status = std::process::Command::new(bin)
+        .arg("--warm")
+        .status()
+        .unwrap_or_else(|e| panic!("warming {}: {e}", bin.display()));
+    assert!(status.success(), "warming {}: {status}", bin.display());
 }
 
 #[test]
 fn a_hung_binary_is_stopped_at_the_time_limit() {
     let _g = serial();
     let bin = script("hang", "exec sleep 30");
+    warm(&bin);
     let t0 = std::time::Instant::now();
     let r = run::run_within(&bin, &["version"], std::time::Duration::from_millis(300));
     assert!(matches!(r, Err(RunError::Timeout { .. })), "{r:?}");
@@ -268,6 +283,7 @@ fn a_timeout_stops_the_grandchild_too() {
     let dir = temp_dir("grandchild");
     let pidfile = dir.join("sleep.pid");
     let bin = script("grandchild", &format!("sleep 30 &\necho $! > '{}'\nwait", pidfile.display()));
+    warm(&bin);
     let t0 = std::time::Instant::now();
     let r = run::run_within(&bin, &["version"], std::time::Duration::from_secs(1));
     assert!(matches!(r, Err(RunError::Timeout { .. })), "{r:?}");
@@ -289,9 +305,11 @@ fn a_timeout_stops_the_grandchild_too() {
 fn endless_output_is_cut_at_the_cap() {
     let _g = serial();
     let bin = script("flood", "while :; do printf '%s' 0123456789abcdef0123456789abcdef; done");
+    warm(&bin);
     let r = run::run_within(&bin, &["version"], std::time::Duration::from_secs(20));
     assert!(matches!(r, Err(RunError::Overflow { stream: "stdout", cap: run::STDOUT_CAP })), "{r:?}");
     let bin = script("flood-err", "while :; do printf '%s' 0123456789abcdef0123456789abcdef >&2; done");
+    warm(&bin);
     let r = run::run_within(&bin, &["version"], std::time::Duration::from_secs(20));
     assert!(matches!(r, Err(RunError::Overflow { stream: "stderr", cap: run::STDERR_CAP })), "{r:?}");
 }
@@ -304,7 +322,7 @@ fn the_child_sees_only_allowlisted_environment() {
     let bin = script(
         "env-stub",
         &format!(
-            "printf '%s|%s|%s|%s' \"$LAPIS_TEST_SECRET\" \"$PHANTOM_TEST_SETTING\" \"$PATH\" \"$XDG_DATA_HOME\" > '{}'\nprintf '%s' '{SUCCESS}'",
+            "printf '%s|%s|%s|%s|%s|%s|%s|%s|%s' \"$LAPIS_TEST_SECRET\" \"$PHANTOM_TEST_SETTING\" \"$PATH\" \"$XDG_DATA_HOME\" \"$PHANTOM_FRACTAL_DATA\" \"$PHANTOM_NU\" \"$PHANTOM_EXPECTED_HEAD\" \"$PHANTOM_FAKE_TOKEN\" \"$PHANTOM_X_SECRET\" > '{}'\nprintf '%s' '{SUCCESS}'",
             seen.display()
         ),
     );
@@ -312,14 +330,28 @@ fn the_child_sees_only_allowlisted_environment() {
     // environment while it changes.
     unsafe {
         std::env::set_var("LAPIS_TEST_SECRET", "token-should-not-pass");
-        std::env::set_var("PHANTOM_TEST_SETTING", "kept");
+        std::env::set_var("PHANTOM_TEST_SETTING", "not-a-setting-the-binary-reads");
+        std::env::set_var("PHANTOM_FRACTAL_DATA", "/phantom-data/custom");
+        std::env::set_var("PHANTOM_NU", "/opt/nu");
+        std::env::set_var("PHANTOM_EXPECTED_HEAD", "0123456789abcdef0123456789abcdef01234567");
+        std::env::set_var("PHANTOM_FAKE_TOKEN", "planted-token-should-not-pass");
+        std::env::set_var("PHANTOM_X_SECRET", "planted-secret-should-not-pass");
     }
     let xdg = std::env::var_os("XDG_DATA_HOME");
     unsafe { std::env::set_var("XDG_DATA_HOME", "/phantom-data") };
     let r = run::run(&bin, &["version"]);
     unsafe {
-        std::env::remove_var("LAPIS_TEST_SECRET");
-        std::env::remove_var("PHANTOM_TEST_SETTING");
+        for name in [
+            "LAPIS_TEST_SECRET",
+            "PHANTOM_TEST_SETTING",
+            "PHANTOM_FRACTAL_DATA",
+            "PHANTOM_NU",
+            "PHANTOM_EXPECTED_HEAD",
+            "PHANTOM_FAKE_TOKEN",
+            "PHANTOM_X_SECRET",
+        ] {
+            std::env::remove_var(name);
+        }
         match xdg {
             Some(v) => std::env::set_var("XDG_DATA_HOME", v),
             None => std::env::remove_var("XDG_DATA_HOME"),
@@ -329,9 +361,17 @@ fn the_child_sees_only_allowlisted_environment() {
     let seen = std::fs::read_to_string(seen).unwrap();
     let parts: Vec<&str> = seen.split('|').collect();
     assert_eq!(parts[0], "", "a secret in Lapis's environment does not reach the child");
-    assert_eq!(parts[1], "kept", "PHANTOM_* settings do");
-    assert!(!parts[2].is_empty(), "and so does PATH");
-    assert_eq!(parts[3], "/phantom-data", "and Phantom's data home");
+    assert_eq!(parts[1], "", "a PHANTOM_* name the binary does not read is cleared");
+    assert!(!parts[2].is_empty(), "PATH passes");
+    assert_eq!(parts[3], "/phantom-data", "XDG_DATA_HOME passes");
+    assert_eq!(parts[4], "/phantom-data/custom", "PHANTOM_FRACTAL_DATA reaches the child");
+    assert_eq!(parts[5], "/opt/nu", "PHANTOM_NU reaches the child");
+    assert_eq!(
+        parts[6], "0123456789abcdef0123456789abcdef01234567",
+        "PHANTOM_EXPECTED_HEAD reaches the child"
+    );
+    assert_eq!(parts[7], "", "a planted PHANTOM_FAKE_TOKEN is cleared");
+    assert_eq!(parts[8], "", "a planted PHANTOM_X_SECRET is cleared");
 }
 
 // ------------------------------------------------------------------ T1
