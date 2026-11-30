@@ -5,6 +5,7 @@
 - New `lapis-graph` crate holds `GraphSnapshot`, `GraphNode`, `GraphEdge` and `SNAPSHOT_NODE_CAP`; `lapis-lattice` re-exports them from the same paths, so no caller changes. The crate depends on `serde` alone and is the contract Phantom's `graph` export writes.
 - The types gain optional code fields, omitted when `None`: `lang` and `rank` on a node; `exact`, `confidence`, `reasons` and `weight` on an edge. A Lapis snapshot keeps its exact bytes, pinned by a golden test over the fixture vault.
 - `GraphEdge` no longer derives `Eq`: the optional `confidence` is an `f64`.
+- `lapis-graph` 0.1.0 is packaged for crates.io with its own MIT `LICENSE` file and an include list, so the archive carries `src`, README, LICENSE and `Cargo.toml` only; the types and their bytes are unchanged. A new public field is a 0.x minor bump (0.2.0), never a patch, and consumers are told first.
 
 ## 0.5.0 — 2026-11-13
 

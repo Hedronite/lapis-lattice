@@ -11,6 +11,7 @@ documentation = "https://docs.rs/lapis-graph"
 readme = "README.md"
 keywords = ["graph", "vault", "markdown", "snapshot"]
 categories = ["data-structures"]
+include = ["src/**", "README.md", "LICENSE", "Cargo.toml"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
