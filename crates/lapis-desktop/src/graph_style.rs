@@ -1,6 +1,57 @@
-//! Pure decisions behind the graph's look: which folders get a colour, where the
+//! Pure decisions behind the graph's look: which folders get a colour, which
+//! language a code node is written in, whether a link is dashed, and where the
 //! background stars sit. The window turns these into theme colours and pixels.
-use crate::scene::Scene;
+use std::collections::BTreeSet;
+
+use crate::scene::{Edge, Scene};
+
+/// Alpha for a node or edge outside the focused neighbourhood.
+pub const DIM_ALPHA: f32 = 0.2;
+/// Alpha for a lit node or edge, and for every one when nothing is focused.
+pub const FULL_ALPHA: f32 = 1.0;
+
+/// Which nodes and edges stay lit while the pointer rests on one node.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Highlight {
+    pub focus: Option<usize>,
+    pub neighbours: BTreeSet<usize>,
+}
+
+/// A node plus everything one link away. With no focus every alpha is full, so
+/// the resting graph is not dimmed.
+pub fn highlight(scene: &Scene, focus: Option<usize>) -> Highlight {
+    let Some(f) = focus else { return Highlight::default() };
+    let mut neighbours = BTreeSet::from([f]);
+    for e in &scene.edges {
+        if e.from == f {
+            neighbours.insert(e.to);
+        }
+        if e.to == f {
+            neighbours.insert(e.from);
+        }
+    }
+    Highlight { focus: Some(f), neighbours }
+}
+
+impl Highlight {
+    pub fn is_resting(&self) -> bool {
+        self.focus.is_none()
+    }
+
+    pub fn node_alpha(&self, i: usize) -> f32 {
+        if self.is_resting() || self.neighbours.contains(&i) { FULL_ALPHA } else { DIM_ALPHA }
+    }
+
+    /// An edge is lit only when it touches the focused node: a link between two
+    /// neighbours is not part of this neighbourhood.
+    pub fn edge_alpha(&self, e: &Edge) -> f32 {
+        match self.focus {
+            None => FULL_ALPHA,
+            Some(f) if e.from == f || e.to == f => FULL_ALPHA,
+            Some(_) => DIM_ALPHA,
+        }
+    }
+}
 
 /// Folders coloured on the board. The rest share the default node colour.
 pub const FOLDER_COLOURS: usize = 6;
@@ -9,6 +60,82 @@ pub const FOLDER_COLOURS: usize = 6;
 /// Lapis gold these land on sky blue, teal, lavender, sage, rose and sand: the cool
 /// side of the wheel first, so the accent stays the warm note on the board.
 pub const FOLDER_HUES: [f32; FOLDER_COLOURS] = [0.47, 0.37, 0.61, 0.19, 0.84, 0.03];
+
+/// Which source language a code node belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeLang {
+    Rust,
+    Go,
+    Other,
+}
+
+/// What decides a disc's colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColourKey {
+    /// A vault note: the folder colouring, unchanged.
+    #[default]
+    Vault,
+    /// A code node: a fixed hue by language, brighter for symbols than files.
+    Code { lang: CodeLang, file: bool },
+}
+
+/// Code hue offsets, in turns from the theme's accent, for rust, go and
+/// everything else. They sit between the folder hues (0.03, 0.19, 0.37, 0.47,
+/// 0.61, 0.84) so a board that draws notes and code keeps the two apart.
+pub const CODE_HUES: [f32; 3] = [0.11, 0.28, 0.70];
+
+/// The language a code node is written in.
+pub fn code_lang(lang: &str) -> CodeLang {
+    match lang {
+        "rust" => CodeLang::Rust,
+        "go" => CodeLang::Go,
+        _ => CodeLang::Other,
+    }
+}
+
+/// A code language's hue offset from the accent.
+pub fn code_hue(lang: CodeLang) -> f32 {
+    CODE_HUES[match lang {
+        CodeLang::Rust => 0,
+        CodeLang::Go => 1,
+        CodeLang::Other => 2,
+    }]
+}
+
+/// The colour rule a node's own fields pick. A node with no `lang` is a vault
+/// note and keeps today's folder colouring, even when it carries a kind such as
+/// `markdown`; `kind` splits code nodes into files and symbols.
+pub fn colour_key(kind: Option<&str>, lang: Option<&str>) -> ColourKey {
+    let Some(lang) = lang else { return ColourKey::Vault };
+    let file = matches!(kind, Some("file" | "module" | "package"));
+    ColourKey::Code { lang: code_lang(lang), file }
+}
+
+/// How a link is stroked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeStroke {
+    Solid,
+    Dashed,
+}
+
+impl EdgeStroke {
+    pub fn is_dashed(self) -> bool {
+        self == Self::Dashed
+    }
+}
+
+/// Dashed when either end is unresolved, which is the rule the canvas has always
+/// used, or when the code graph does not assert the link (`exact == Some(false)`).
+/// `None` and `Some(true)` add nothing.
+pub fn edge_stroke(exact: Option<bool>, unresolved: bool) -> EdgeStroke {
+    if unresolved || exact == Some(false) { EdgeStroke::Dashed } else { EdgeStroke::Solid }
+}
+
+/// [`edge_stroke`] for one edge of `scene`, so the paint list asks once per link.
+pub fn edge_dashed(scene: &Scene, edge: &crate::scene::Edge) -> bool {
+    let unresolved = scene.nodes[edge.from].dangling || scene.nodes[edge.to].dangling;
+    edge_stroke(edge.exact, unresolved).is_dashed()
+}
 
 /// The top-level folder a note lives in, or `None` for a note at the vault root
 /// and for an unresolved link, which lives nowhere.
@@ -67,6 +194,8 @@ mod tests {
             degree: 0,
             dangling: false,
             is_seed: false,
+            kind: None,
+            lang: None,
         }
     }
 
@@ -93,6 +222,54 @@ mod tests {
             scene.nodes.push(node(&format!("f{f}/n.md")));
         }
         assert_eq!(top_folders(&scene).len(), FOLDER_COLOURS);
+    }
+
+    #[test]
+    fn code_nodes_take_a_language_hue_and_vault_notes_keep_folders() {
+        assert_eq!(
+            colour_key(Some("markdown"), None),
+            ColourKey::Vault,
+            "a vault note keeps folder colouring"
+        );
+        assert_eq!(colour_key(None, None), ColourKey::Vault);
+        assert_eq!(
+            colour_key(Some("file"), Some("rust")),
+            ColourKey::Code { lang: CodeLang::Rust, file: true }
+        );
+        assert_eq!(
+            colour_key(Some("fn"), Some("rust")),
+            ColourKey::Code { lang: CodeLang::Rust, file: false }
+        );
+        assert_eq!(colour_key(None, Some("go")), ColourKey::Code { lang: CodeLang::Go, file: false });
+        assert_eq!(
+            colour_key(Some("module"), Some("python")),
+            ColourKey::Code { lang: CodeLang::Other, file: true }
+        );
+
+        // The code hues are distinct and sit away from every folder hue, so a
+        // board that draws both never confuses a language with a folder.
+        let hues: Vec<f32> =
+            [CodeLang::Rust, CodeLang::Go, CodeLang::Other].into_iter().map(code_hue).collect();
+        for (a, b) in [(hues[0], hues[1]), (hues[1], hues[2]), (hues[0], hues[2])] {
+            assert!((a - b).abs() > 0.1, "code hues must be distinct: {a} vs {b}");
+        }
+        for hue in &hues {
+            for folder in FOLDER_HUES {
+                assert!((hue - folder).abs() > 0.04, "code hue {hue} collides with folder hue {folder}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_unresolved_end_or_an_inexact_edge_dashes_a_link() {
+        assert_eq!(edge_stroke(None, false), EdgeStroke::Solid);
+        assert_eq!(edge_stroke(Some(true), false), EdgeStroke::Solid);
+        assert_eq!(edge_stroke(Some(false), false), EdgeStroke::Dashed);
+        assert_eq!(edge_stroke(None, true), EdgeStroke::Dashed, "dangling ends kept yesterday's rule");
+        assert_eq!(edge_stroke(Some(true), true), EdgeStroke::Dashed);
+        assert_eq!(edge_stroke(Some(false), true), EdgeStroke::Dashed);
+        assert!(edge_stroke(Some(false), false).is_dashed());
+        assert!(!edge_stroke(None, false).is_dashed());
     }
 
     #[test]

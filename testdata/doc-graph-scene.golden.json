@@ -1,0 +1,75 @@
+{
+  "edges": [
+    {
+      "dir": "out",
+      "from": 1,
+      "stroke": "solid",
+      "to": 2
+    },
+    {
+      "dir": "out",
+      "from": 1,
+      "stroke": "dashed",
+      "to": 3
+    },
+    {
+      "dir": "out",
+      "from": 2,
+      "stroke": "dashed",
+      "to": 3
+    },
+    {
+      "dir": "out",
+      "from": 2,
+      "stroke": "solid",
+      "to": 1
+    }
+  ],
+  "nodes": [
+    {
+      "dangling": false,
+      "degree": 0,
+      "depth": 4294967295,
+      "folder_slot": 0,
+      "id": "Daily/2026-09-09.md",
+      "is_seed": false,
+      "label": "2026-09-09",
+      "x": 185.044,
+      "y": -58.105
+    },
+    {
+      "dangling": false,
+      "degree": 3,
+      "depth": 0,
+      "folder_slot": null,
+      "id": "Welcome.md",
+      "is_seed": true,
+      "label": "Welcome",
+      "x": 0.0,
+      "y": 0.0
+    },
+    {
+      "dangling": false,
+      "degree": 3,
+      "depth": 1,
+      "folder_slot": 1,
+      "id": "notes/Alpha.md",
+      "is_seed": false,
+      "label": "Alpha",
+      "x": -91.977,
+      "y": -39.247
+    },
+    {
+      "dangling": true,
+      "degree": 2,
+      "depth": 1,
+      "folder_slot": null,
+      "id": "dangling:Missing",
+      "is_seed": false,
+      "label": "Missing",
+      "x": 41.91,
+      "y": -135.069
+    }
+  ],
+  "truncated": false
+}

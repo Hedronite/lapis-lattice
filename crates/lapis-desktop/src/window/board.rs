@@ -2,7 +2,7 @@
 //! discs. Every colour is read from the live theme or rotated from its accent, so a
 //! theme swap restyles the graph with no restart.
 use super::*;
-use crate::graph_style::{FOLDER_HUES, STAR_PARALLAX, STARS, star};
+use crate::graph_style::{CodeLang, ColourKey, FOLDER_HUES, STAR_PARALLAX, STARS, code_hue, star};
 use crate::strokes;
 
 /// What one frame of the board needs, captured so the canvas can paint it.
@@ -12,6 +12,8 @@ pub(super) struct Board {
     pub focus: Option<usize>,
     /// Folder colour slot for each scene node, if its folder is coloured.
     pub folder: Vec<Option<usize>>,
+    /// The colour rule for each scene node: a vault folder, or a code language.
+    pub code: Vec<ColourKey>,
     pub pan: [f32; 2],
     pub theme: gpui_omarchy::Theme,
     pub show_boxes: bool,
@@ -27,6 +29,16 @@ pub(super) fn folder_hsla(theme: &gpui_omarchy::Theme, slot: usize) -> Hsla {
     // Soft and a little light: the folders are a quiet map, not a palette swatch.
     c.s = (c.s * 0.6).clamp(0.25, 0.5);
     c.l = c.l.clamp(0.62, 0.72);
+    c
+}
+
+/// A code node's colour: the accent's saturation and lightness at the language's
+/// hue, brighter for a symbol than for a file, so the two read apart at a glance.
+pub(super) fn code_hsla(theme: &gpui_omarchy::Theme, lang: CodeLang, file: bool) -> Hsla {
+    let mut c = theme.accent;
+    c.h = (c.h + code_hue(lang)).fract();
+    c.s = (c.s * 0.75).clamp(0.35, 0.62);
+    c.l = if file { 0.68 } else { 0.80 };
     c
 }
 
@@ -205,13 +217,22 @@ impl Board {
     /// operator asked for that colour by query.
     fn disc_colour(&self, group: Option<GroupColour>, node: usize, dangling: bool, seed: bool) -> Hsla {
         let theme = &self.theme;
-        match (group, self.folder.get(node).copied().flatten()) {
-            (Some(g), _) => group_hsla(g, theme),
-            (None, _) if dangling => with_alpha(theme.secondary, 0.6),
-            (None, _) if seed => theme.accent,
-            (None, Some(slot)) => folder_hsla(theme, slot),
+        if let Some(g) = group {
+            return group_hsla(g, theme);
+        }
+        if dangling {
+            return with_alpha(theme.secondary, 0.6);
+        }
+        if seed {
+            return theme.accent;
+        }
+        if let ColourKey::Code { lang, file } = self.code.get(node).copied().unwrap_or_default() {
+            return code_hsla(theme, lang, file);
+        }
+        match self.folder.get(node).copied().flatten() {
+            Some(slot) => folder_hsla(theme, slot),
             // Notes outside the coloured folders recede, so the map reads first.
-            (None, None) => with_alpha(theme.foreground, 0.55),
+            None => with_alpha(theme.foreground, 0.55),
         }
     }
 }

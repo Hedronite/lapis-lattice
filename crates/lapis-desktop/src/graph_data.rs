@@ -273,7 +273,7 @@ fn scene_of(snap: &GraphSnapshot, seed: &str, xy: &[[f32; 2]]) -> Scene {
         };
         adj[from].push(to);
         adj[to].push(from);
-        edges.push(crate::scene::Edge { from, to, dir: "out".into() });
+        edges.push(crate::scene::Edge { from, to, dir: "out".into(), exact: e.exact });
     }
 
     let depth = hops_from(&adj, index.get(seed).copied());
@@ -290,6 +290,8 @@ fn scene_of(snap: &GraphSnapshot, seed: &str, xy: &[[f32; 2]]) -> Scene {
             degree: n.degree,
             dangling: n.dangling,
             is_seed: n.id == seed,
+            kind: n.kind.clone(),
+            lang: n.lang.clone(),
         })
         .collect();
 
@@ -665,5 +667,230 @@ mod tests {
         assert_eq!(vault_relative(&d, format!("vault {} is gone", d.display())), "vault <vault> is gone");
         let _ = std::fs::remove_file(outside);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The doc graph's scene and style decisions, normalized so a golden can pin
+    /// them. Positions are rounded to a thousandth: the sim's start spiral uses
+    /// the platform's trigonometry, so the last bits can differ between hosts
+    /// while the layout a person sees cannot.
+    fn doc_graph_report(scene: &Scene) -> serde_json::Value {
+        let folders = crate::graph_style::top_folders(scene);
+        let slot = |id: &str| {
+            crate::graph_style::folder_of(id).and_then(|f| folders.iter().position(|(top, _)| top == f))
+        };
+        let round3 = |v: f32| {
+            let r = (v as f64 * 1000.0).round() / 1000.0;
+            if r == 0.0 { 0.0 } else { r }
+        };
+        let nodes: Vec<serde_json::Value> = scene
+            .nodes
+            .iter()
+            .map(|n| {
+                serde_json::json!({
+                    "id": n.id,
+                    "label": n.label,
+                    "depth": n.depth,
+                    "x": round3(n.x),
+                    "y": round3(n.y),
+                    "degree": n.degree,
+                    "dangling": n.dangling,
+                    "is_seed": n.is_seed,
+                    "folder_slot": slot(&n.id),
+                })
+            })
+            .collect();
+        let edges: Vec<serde_json::Value> = scene
+            .edges
+            .iter()
+            .map(|e| {
+                let unresolved = scene.nodes[e.from].dangling || scene.nodes[e.to].dangling;
+                let stroke = if crate::graph_style::edge_stroke(e.exact, unresolved).is_dashed() {
+                    "dashed"
+                } else {
+                    "solid"
+                };
+                serde_json::json!({ "from": e.from, "to": e.to, "dir": e.dir, "stroke": stroke })
+            })
+            .collect();
+        serde_json::json!({ "truncated": scene.truncated, "nodes": nodes, "edges": edges })
+    }
+
+    fn repo_testdata(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(name)
+    }
+
+    fn code_fixture() -> GraphSnapshot {
+        let text = std::fs::read_to_string(repo_testdata("code-graph-snapshot.json"))
+            .expect("the code fixture is checked in");
+        serde_json::from_str(&text).expect("the fixture deserializes into lapis_graph::GraphSnapshot")
+    }
+
+    #[test]
+    fn code_fixture_is_a_code_shaped_lapis_graph_snapshot() {
+        let snap = code_fixture();
+        assert_eq!(snap.nodes.len(), 6);
+        assert_eq!(snap.edges.len(), 5);
+
+        // Files and symbols, in two languages, with ranks.
+        let files: Vec<&str> =
+            snap.nodes.iter().filter(|n| n.kind.as_deref() == Some("file")).map(|n| n.id.as_str()).collect();
+        assert_eq!(files, ["src/main.rs", "src/config.rs", "internal/wire/wire.go"]);
+        let symbols: Vec<&str> =
+            snap.nodes.iter().filter(|n| n.kind.as_deref() == Some("fn")).map(|n| n.id.as_str()).collect();
+        assert_eq!(symbols.len(), 3, "two resolved symbols and one dangling");
+        let langs: std::collections::BTreeSet<&str> =
+            snap.nodes.iter().filter_map(|n| n.lang.as_deref()).collect();
+        assert_eq!(langs.into_iter().collect::<Vec<_>>(), ["go", "rust"]);
+        assert!(
+            snap.nodes.iter().filter(|n| !n.dangling).all(|n| n.rank.is_some()),
+            "every resolved code node has a rank"
+        );
+
+        // Exact and inexact edges, the inexact one carrying confidence and reasons.
+        let inexact: Vec<&lapis_lattice::GraphEdge> =
+            snap.edges.iter().filter(|e| e.exact == Some(false)).collect();
+        assert_eq!(inexact.len(), 1);
+        assert_eq!(inexact[0].confidence, Some(0.62));
+        assert_eq!(inexact[0].reasons.as_deref(), Some(&["dispatch".to_string()][..]));
+        assert_eq!(snap.edges.iter().filter(|e| e.exact == Some(true)).count(), 3);
+
+        // One dangling target.
+        let dangling: Vec<&str> = snap.nodes.iter().filter(|n| n.dangling).map(|n| n.id.as_str()).collect();
+        assert_eq!(dangling, ["dangling:handler:missing"]);
+        assert_eq!(snap.edges.iter().filter(|e| !e.resolved).count(), 1);
+
+        // And it survives a wire round trip unchanged.
+        let wire = serde_json::to_string(&snap).unwrap();
+        assert_eq!(serde_json::from_str::<GraphSnapshot>(&wire).unwrap(), snap);
+    }
+
+    fn assert_fields_carried(snap: &GraphSnapshot, scene: &Scene, path: &str) {
+        assert_eq!(scene.nodes.len(), snap.nodes.len(), "{path}: every node laid out");
+        for (node, source) in scene.nodes.iter().zip(&snap.nodes) {
+            assert_eq!(node.id, source.id, "{path}: node order is the snapshot's");
+            assert_eq!(node.kind, source.kind, "{path}: kind dropped on {}", source.id);
+            assert_eq!(node.lang, source.lang, "{path}: lang dropped on {}", source.id);
+        }
+        assert_eq!(scene.edges.len(), snap.edges.len(), "{path}: every edge laid out");
+        for (edge, source) in scene.edges.iter().zip(&snap.edges) {
+            assert_eq!(edge.exact, source.exact, "{path}: exact dropped on {} -> {}", source.src, source.dst);
+        }
+    }
+
+    #[test]
+    fn every_layout_path_carries_kind_lang_and_exact() {
+        let snap = code_fixture();
+        let seed = "src/main.rs";
+
+        assert_fields_carried(&snap, &layout(&snap, seed, 3), "layout");
+
+        let mut published = 0usize;
+        let streamed = lay_out_streaming(&snap, seed, 3, &mut |_| published += 1);
+        assert!(published > 0, "the streaming path publishes what it lays out");
+        assert_fields_carried(&snap, &streamed.scene, "streaming");
+
+        let memory = crate::graph_memory::Remembered::new(
+            snap.nodes.iter().enumerate().map(|(i, n)| (n.id.clone(), [i as f32, 0.0])).collect(),
+            std::collections::BTreeMap::new(),
+        );
+        assert!(memory.fits(snap.nodes.iter().map(|n| n.id.as_str())), "the memory covers the fixture");
+        let remembered = lay_out_remembered(&snap, seed, 3, Some(&memory), &mut |_| {});
+        assert_fields_carried(&snap, &remembered.scene, "remembered");
+    }
+
+    #[test]
+    fn code_nodes_take_a_language_colour_and_inexact_edges_dash() {
+        let snap = code_fixture();
+        let scene = layout(&snap, "src/main.rs", 3);
+
+        // Every code node's colour rule follows its own lang and kind.
+        for node in &scene.nodes {
+            let want = crate::graph_style::colour_key(node.kind.as_deref(), node.lang.as_deref());
+            match node.lang.as_deref() {
+                Some("rust") => assert_eq!(
+                    want,
+                    crate::graph_style::ColourKey::Code {
+                        lang: crate::graph_style::CodeLang::Rust,
+                        file: node.kind.as_deref() == Some("file"),
+                    }
+                ),
+                Some("go") => assert_eq!(
+                    want,
+                    crate::graph_style::ColourKey::Code {
+                        lang: crate::graph_style::CodeLang::Go,
+                        file: node.kind.as_deref() == Some("file"),
+                    }
+                ),
+                _ => assert_eq!(
+                    want,
+                    crate::graph_style::ColourKey::Vault,
+                    "a node without a lang keeps folders"
+                ),
+            }
+        }
+
+        // The paint list dashes exactly the edges the store does not assert.
+        let prims = paint(&scene, &Camera::default(), [900.0, 700.0], &Highlight::default(), &|_| false, &[]);
+        let strokes: Vec<bool> = prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Stroke { dashed, .. } => Some(*dashed),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(strokes.len(), scene.edges.len(), "one stroke per edge");
+        for (edge, dashed) in scene.edges.iter().zip(&strokes) {
+            let unresolved = scene.nodes[edge.from].dangling || scene.nodes[edge.to].dangling;
+            assert_eq!(*dashed, unresolved || edge.exact == Some(false), "edge {} -> {}", edge.from, edge.to);
+        }
+        assert!(strokes.iter().any(|d| *d), "the inexact and dangling links are dashed");
+    }
+
+    #[test]
+    fn vault_scene_and_style_match_the_0b91987f_golden() {
+        let vault = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/vault");
+        let index = std::env::temp_dir().join(format!(
+            "lapis-doc-golden-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut engine = lapis_lattice::Engine::open_in(&vault, &index, None).unwrap();
+        engine.reindex().unwrap();
+        let snap = engine.graph_snapshot().unwrap();
+
+        // No ticks: the start spiral is analytic, so the golden pins the scene
+        // and the style rules without depending on how a settled sim drifts.
+        let scene = layout(&snap, "Welcome.md", 0);
+        let got = doc_graph_report(&scene);
+        let path = repo_testdata("doc-graph-scene.golden.json");
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&got).unwrap())).unwrap();
+        }
+        let want: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&path).expect("the doc-graph golden is checked in"),
+        )
+        .expect("the golden is JSON");
+        assert_report_matches(&got, &want);
+        let _ = std::fs::remove_dir_all(&index);
+    }
+
+    /// Same scene shape, same old fields, same style decisions. Positions are
+    /// compared to a thousandth, because the start spiral's trigonometry is the
+    /// platform's and its last bits may differ between hosts.
+    fn assert_report_matches(got: &serde_json::Value, want: &serde_json::Value) {
+        assert_eq!(got["truncated"], want["truncated"], "truncation changed");
+        let (gt, wt) = (got["nodes"].as_array().unwrap(), want["nodes"].as_array().unwrap());
+        assert_eq!(gt.len(), wt.len(), "node count changed");
+        for (g, w) in gt.iter().zip(wt) {
+            assert_eq!(g["id"], w["id"], "node order changed");
+            for key in ["label", "depth", "degree", "dangling", "is_seed", "folder_slot"] {
+                assert_eq!(g[key], w[key], "{} changed", key);
+            }
+            for key in ["x", "y"] {
+                let (a, b) = (g[key].as_f64().unwrap(), w[key].as_f64().unwrap());
+                assert!((a - b).abs() <= 1e-3, "{} moved: {a} vs {b}", key);
+            }
+        }
+        assert_eq!(got["edges"], want["edges"], "edges, directions or strokes changed");
     }
 }

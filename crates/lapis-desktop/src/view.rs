@@ -10,16 +10,13 @@
 //! when it paints. Keeping that conversion in one place is what stops the
 //! painted strokes and the positioned labels from drifting apart.
 
-use std::collections::BTreeSet;
-
-use crate::scene::{Edge, Node, Scene};
+use crate::scene::{Node, Scene};
 
 /// Scene units to pixels at zoom 1. Scene units are the sim's own, so the base
 /// is 1 and [`Camera::fit`] chooses the zoom that makes a graph fill the board.
 pub const UNIT: f32 = 1.0;
 /// Non-neighbours during hover. Quartz dims to this and so do we.
-pub const DIM_ALPHA: f32 = 0.2;
-pub const FULL_ALPHA: f32 = 1.0;
+pub use crate::graph_style::{DIM_ALPHA, FULL_ALPHA, Highlight, highlight};
 pub const MIN_ZOOM: f32 = 0.02;
 pub const MAX_ZOOM: f32 = 40.0;
 /// Breathing room when fitting a graph to the board.
@@ -158,49 +155,6 @@ pub fn hit_test(
         }
     }
     best.map(|(_, i)| i)
-}
-
-/// Which nodes and edges stay lit while the pointer rests on one node.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Highlight {
-    pub focus: Option<usize>,
-    pub neighbours: BTreeSet<usize>,
-}
-
-/// A node plus everything one link away. With no focus every alpha is full, so
-/// the resting graph is not dimmed.
-pub fn highlight(scene: &Scene, focus: Option<usize>) -> Highlight {
-    let Some(f) = focus else { return Highlight::default() };
-    let mut neighbours = BTreeSet::from([f]);
-    for e in &scene.edges {
-        if e.from == f {
-            neighbours.insert(e.to);
-        }
-        if e.to == f {
-            neighbours.insert(e.from);
-        }
-    }
-    Highlight { focus: Some(f), neighbours }
-}
-
-impl Highlight {
-    pub fn is_resting(&self) -> bool {
-        self.focus.is_none()
-    }
-
-    pub fn node_alpha(&self, i: usize) -> f32 {
-        if self.is_resting() || self.neighbours.contains(&i) { FULL_ALPHA } else { DIM_ALPHA }
-    }
-
-    /// An edge is lit only when it touches the focused node: a link between two
-    /// neighbours is not part of this neighbourhood.
-    pub fn edge_alpha(&self, e: &Edge) -> f32 {
-        match self.focus {
-            None => FULL_ALPHA,
-            Some(f) if e.from == f || e.to == f => FULL_ALPHA,
-            Some(_) => DIM_ALPHA,
-        }
-    }
 }
 
 /// A colour a group asks for: an Omarchy role by name, so a theme swap restyles
@@ -368,7 +322,8 @@ pub fn paint(
         if (q[0] - p[0]).hypot(q[1] - p[1]) < MIN_STROKE_PX {
             continue;
         }
-        let dashed = scene.nodes[e.from].dangling || scene.nodes[e.to].dangling;
+        let unresolved = scene.nodes[e.from].dangling || scene.nodes[e.to].dangling;
+        let dashed = crate::graph_style::edge_stroke(e.exact, unresolved).is_dashed();
         out.push(Prim::Stroke {
             x0: p[0],
             y0: p[1],
@@ -529,6 +484,7 @@ pub fn key_action(key: &str, shift: bool, typing: bool) -> KeyAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Edge;
 
     fn scene() -> Scene {
         // hub -- leaf, hub -- ghost(dangling), and a stranger nobody links.
@@ -541,6 +497,8 @@ mod tests {
             degree: deg,
             dangling,
             is_seed: seed,
+            kind: None,
+            lang: None,
         };
         Scene {
             // World units are the sim's, so a link is ~30 across, not ~1.
@@ -551,8 +509,8 @@ mod tests {
                 node("stranger", -180.0, -120.0, 0, false, false),
             ],
             edges: vec![
-                Edge { from: 0, to: 1, dir: "out".into() },
-                Edge { from: 0, to: 2, dir: "out".into() },
+                Edge { from: 0, to: 1, dir: "out".into(), exact: None },
+                Edge { from: 0, to: 2, dir: "out".into(), exact: None },
             ],
             truncated: false,
         }
@@ -730,6 +688,8 @@ mod tests {
             degree: deg,
             dangling: false,
             is_seed: false,
+            kind: None,
+            lang: None,
         };
         for deg in [0u32, 1, 4, 9, 25] {
             let want = (2.0 + (deg as f32).sqrt()) * 1.6;
@@ -780,6 +740,8 @@ mod tests {
                 degree: (i % 7) as u32,
                 dangling: false,
                 is_seed: i == 0,
+                kind: None,
+                lang: None,
             })
             .collect();
         Scene { nodes, edges: Vec::new(), truncated: false }

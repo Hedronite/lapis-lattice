@@ -95,11 +95,17 @@ impl Render for Root {
                     .and_then(|f| self.folders.iter().position(|(top, _)| top == f))
             })
             .collect();
+        let code: Vec<crate::graph_style::ColourKey> = seen
+            .nodes
+            .iter()
+            .map(|n| crate::graph_style::colour_key(n.kind.as_deref(), n.lang.as_deref()))
+            .collect();
         let draw_last = self.draw_ms.get();
         let painter = Board {
             prims,
             focus,
             folder,
+            code,
             pan: [self.camera.pan_x, self.camera.pan_y],
             theme: theme.clone(),
             show_boxes: debug_overlay_on(),

@@ -1,0 +1,110 @@
+{
+  "generated_at": "2026-11-30T00:00:00Z",
+  "vault": "sample-app",
+  "truncated": false,
+  "nodes": [
+    {
+      "id": "src/main.rs",
+      "path": "src/main.rs",
+      "title": "main",
+      "domain": "src",
+      "kind": "file",
+      "degree": 3,
+      "dangling": false,
+      "lang": "rust",
+      "rank": 0.91
+    },
+    {
+      "id": "fn:src/main.rs:run",
+      "path": "src/main.rs",
+      "title": "run",
+      "domain": "src",
+      "kind": "fn",
+      "degree": 2,
+      "dangling": false,
+      "lang": "rust",
+      "rank": 0.55
+    },
+    {
+      "id": "src/config.rs",
+      "path": "src/config.rs",
+      "title": "config",
+      "domain": "src",
+      "kind": "file",
+      "degree": 2,
+      "dangling": false,
+      "lang": "rust",
+      "rank": 0.4
+    },
+    {
+      "id": "internal/wire/wire.go",
+      "path": "internal/wire/wire.go",
+      "title": "wire",
+      "domain": "internal",
+      "kind": "file",
+      "degree": 2,
+      "dangling": false,
+      "lang": "go",
+      "rank": 0.3
+    },
+    {
+      "id": "fn:internal/wire/wire.go:Encode",
+      "path": "internal/wire/wire.go",
+      "title": "Encode",
+      "domain": "internal",
+      "kind": "fn",
+      "degree": 2,
+      "dangling": false,
+      "lang": "go",
+      "rank": 0.2
+    },
+    {
+      "id": "dangling:handler:missing",
+      "path": null,
+      "title": "missing",
+      "domain": null,
+      "kind": "fn",
+      "degree": 1,
+      "dangling": true
+    }
+  ],
+  "edges": [
+    {
+      "src": "src/main.rs",
+      "dst": "fn:src/main.rs:run",
+      "dst_raw": null,
+      "resolved": true,
+      "exact": true
+    },
+    {
+      "src": "src/main.rs",
+      "dst": "src/config.rs",
+      "dst_raw": null,
+      "resolved": true,
+      "exact": true
+    },
+    {
+      "src": "fn:src/main.rs:run",
+      "dst": "internal/wire/wire.go",
+      "dst_raw": null,
+      "resolved": true,
+      "exact": false,
+      "confidence": 0.62,
+      "reasons": ["dispatch"],
+      "weight": 2
+    },
+    {
+      "src": "internal/wire/wire.go",
+      "dst": "fn:internal/wire/wire.go:Encode",
+      "dst_raw": null,
+      "resolved": true,
+      "exact": true
+    },
+    {
+      "src": "fn:internal/wire/wire.go:Encode",
+      "dst": "dangling:handler:missing",
+      "dst_raw": "handler:missing",
+      "resolved": false
+    }
+  ]
+}
