@@ -4,11 +4,7 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::Result;
-
-/// Above this many nodes a snapshot keeps the highest-degree nodes and reports
-/// `truncated: true`. Under it there is no cap: a 20k-node vault still draws
-/// whole, and the renderer drops labels before it drops nodes.
-pub const SNAPSHOT_NODE_CAP: usize = 20_000;
+use lapis_graph::{GraphEdge, GraphNode, GraphSnapshot};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Neighbor {
@@ -54,48 +50,6 @@ pub fn parse_wikilinks(body: &str) -> Vec<WikiLink> {
     out
 }
 
-/// Whole-vault link graph, the shape of `schema/v0.3/graph-snapshot.schema.json`.
-///
-/// snake_case on the wire, the same casing as the search family. This is the
-/// **global** graph: it is not the hop-ring ego walk, which stays a separate
-/// call for local mode.
-#[derive(Debug, Clone, Serialize)]
-pub struct GraphSnapshot {
-    pub generated_at: String,
-    pub vault: String,
-    pub truncated: bool,
-    pub nodes: Vec<GraphNode>,
-    pub edges: Vec<GraphEdge>,
-}
-
-/// One indexed document, or one link target that resolves to nothing.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct GraphNode {
-    /// Vault-relative path, or `dangling:<raw>` when nothing on disk answers.
-    pub id: String,
-    pub path: Option<String>,
-    pub title: String,
-    pub domain: Option<String>,
-    pub kind: Option<String>,
-    /// In + out wikilinks. The canvas sizes a disc from this.
-    pub degree: u32,
-    pub dangling: bool,
-    /// Layout is not the index's job: the engine leaves these empty and the
-    /// force sim fills them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub x: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub y: Option<f32>,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct GraphEdge {
-    pub src: String,
-    pub dst: String,
-    pub dst_raw: Option<String>,
-    pub resolved: bool,
-}
-
 fn stem(path: &str) -> String {
     let base = path.rsplit('/').next().unwrap_or(path);
     base.strip_suffix(".md").unwrap_or(base).to_string()
@@ -135,7 +89,16 @@ pub fn snapshot(conn: &Connection, vault: &str, cap: usize) -> Result<GraphSnaps
             }
             *degree.entry(src.clone()).or_insert(0) += 1;
             *degree.entry(dst.clone()).or_insert(0) += 1;
-            edges.push(GraphEdge { src, dst, dst_raw: Some(dst_raw), resolved: !is_dangling });
+            edges.push(GraphEdge {
+                src,
+                dst,
+                dst_raw: Some(dst_raw),
+                resolved: !is_dangling,
+                exact: None,
+                confidence: None,
+                reasons: None,
+                weight: None,
+            });
         }
     }
 
@@ -162,6 +125,8 @@ pub fn snapshot(conn: &Connection, vault: &str, cap: usize) -> Result<GraphSnaps
                 dangling: false,
                 x: None,
                 y: None,
+                lang: None,
+                rank: None,
             });
         }
     }
@@ -176,6 +141,8 @@ pub fn snapshot(conn: &Connection, vault: &str, cap: usize) -> Result<GraphSnaps
             dangling: true,
             x: None,
             y: None,
+            lang: None,
+            rank: None,
         });
     }
 

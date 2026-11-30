@@ -14,6 +14,8 @@ categories = ["database", "text-processing"]
 exclude = []
 
 [dependencies]
+# The graph snapshot contract, shared with Phantom. Leaf: serde only.
+lapis-graph = { path = "../lapis-graph", version = "0.1.0" }
 # Gitignore semantics for `.lapisignore`: the same engine ripgrep uses.
 ignore = "0.4"
 regex = "1"

@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Shared graph crate
+- New `lapis-graph` crate holds `GraphSnapshot`, `GraphNode`, `GraphEdge` and `SNAPSHOT_NODE_CAP`; `lapis-lattice` re-exports them from the same paths, so no caller changes. The crate depends on `serde` alone and is the contract Phantom's `graph` export writes.
+- The types gain optional code fields, omitted when `None`: `lang` and `rank` on a node; `exact`, `confidence`, `reasons` and `weight` on an edge. A Lapis snapshot keeps its exact bytes, pinned by a golden test over the fixture vault.
+- `GraphEdge` no longer derives `Eq`: the optional `confidence` is an `f64`.
 
 ## 0.5.0 — 2026-11-13
 

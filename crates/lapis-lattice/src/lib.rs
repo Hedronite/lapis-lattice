@@ -29,8 +29,9 @@ use serde::{Deserialize, Serialize};
 
 pub use analytics::{ANALYTICS_QUERIES, Analytics};
 pub use embed::Embedder;
-pub use graph::{GraphEdge, GraphNode, GraphSnapshot, Neighbor, SNAPSHOT_NODE_CAP};
+pub use graph::Neighbor;
 pub use kinds::{HTML, MARKDOWN, YAML, kind_for};
+pub use lapis_graph::{GraphEdge, GraphNode, GraphSnapshot, SNAPSHOT_NODE_CAP};
 pub use refresh::RefreshReport;
 pub use scope::Scope;
 

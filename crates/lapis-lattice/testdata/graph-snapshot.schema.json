@@ -23,7 +23,9 @@
           "degree": { "type": "integer", "minimum": 0 },
           "dangling": { "type": "boolean" },
           "x": { "type": "number" },
-          "y": { "type": "number" }
+          "y": { "type": "number" },
+          "lang": { "type": "string", "description": "Source language; code snapshots only." },
+          "rank": { "type": "number", "description": "The host's page rank; code snapshots only." }
         }
       }
     },
@@ -36,7 +38,11 @@
           "src": { "type": "string" },
           "dst": { "type": "string" },
           "dst_raw": { "type": ["string", "null"] },
-          "resolved": { "type": "boolean" }
+          "resolved": { "type": "boolean" },
+          "exact": { "type": "boolean", "description": "True only when the edge store asserts the dependency." },
+          "confidence": { "type": "number", "description": "0.0..=1.0; code snapshots only." },
+          "reasons": { "type": "array", "items": { "type": "string" } },
+          "weight": { "type": "integer", "minimum": 1, "description": "Host edges this one aggregates." }
         }
       }
     }

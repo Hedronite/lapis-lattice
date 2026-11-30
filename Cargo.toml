@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/lapis-desktop", "crates/lapis-lattice", "crates/lapis-notes", "crates/tome-eval", "crates/tome-tree"]
+members = [".", "crates/lapis-desktop", "crates/lapis-graph", "crates/lapis-lattice", "crates/lapis-notes", "crates/tome-eval", "crates/tome-tree"]
 # Vendored patched dependency, not a workspace member (see [patch.crates-io]).
 exclude = ["vendor/gpui-base"]
 
