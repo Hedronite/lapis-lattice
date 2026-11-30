@@ -97,6 +97,8 @@ ALLOW = {
     "schema/gate-result.schema.json": ["https://hedronite.local/foundry/rag-gate/gate-result.schema.json"],
     # The engine crate ships its own license file with the same copyright line.
     "crates/lapis-lattice/LICENSE": ["Copyright (c) 2026 Hedronite / VirtualMachinist"],
+    # The graph crate ships its own license file with the same copyright line.
+    "crates/lapis-graph/LICENSE": ["Copyright (c) 2026 Hedronite / VirtualMachinist"],
     "src/taxonomy.rs": ["`projects/atrium-lattice/taxonomy.py`", "\"projects/atrium-lattice\""],
     # The MCP resource field and the vendored LSP and URL code use the word.
     "src/mcp.rs": [
