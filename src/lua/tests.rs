@@ -433,7 +433,16 @@ fn snapshot() -> lapis_lattice::GraphSnapshot {
         vault: "v".into(),
         truncated: false,
         nodes: vec![node("a"), node("b"), node("c")],
-        edges: vec![edge("a", "b"), edge("b", "c")],
+        edges: vec![
+            edge("a", "b"),
+            lapis_lattice::GraphEdge {
+                reasons: Some(vec!["first".into(), "second".into()]),
+                confidence: Some(0.75),
+                weight: Some(3),
+                dst_raw: Some("[[c]]".into()),
+                ..edge("b", "c")
+            },
+        ],
     }
 }
 
@@ -462,6 +471,16 @@ fn the_table_is_read_only_at_both_levels_and_is_a_copy() {
     // The copy carries the snapshot's own values, and the snapshot is untouched.
     let title: String = lua.load("return g.nodes[1].title").eval().unwrap();
     assert_eq!(title, "A");
+    // Arrays are 1-based, including the nested reasons list.
+    let reasons: (String, String) =
+        lua.load("return g.edges[2].reasons[1], g.edges[2].reasons[2]").eval().unwrap();
+    assert_eq!(reasons, ("first".into(), "second".into()));
+    // Every optional field arrives, and a None is nil rather than absent.
+    let opts: (f64, u32, String, bool) = lua
+        .load("return g.edges[2].confidence, g.edges[2].weight, g.edges[2].dst_raw, g.nodes[1].x == nil")
+        .eval()
+        .unwrap();
+    assert_eq!(opts, (0.75, 3, "[[c]]".to_string(), true));
     assert_eq!(snap, snapshot());
 }
 
@@ -502,6 +521,32 @@ fn unknown_ids_are_dropped_and_labels_are_cleaned() {
             assert!(!edits.labels.contains_key("nope"), "an unknown label is dropped");
         }
         other => panic!("the hook ran: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_value_of_the_wrong_type_names_its_own_type() {
+    let snap = snapshot();
+    let dir = temp_dir("view-types");
+    write(&dir, "a.luau", "function graph_view(s) return { hide = { true } } end");
+    match view::graph_view(&dir.join("a.luau"), &snap, Limits::default()) {
+        view::Outcome::Failed(line) => assert!(line.contains("is boolean,"), "{line}"),
+        other => panic!("a boolean is not a node id: {other:?}"),
+    }
+    write(
+        &dir,
+        "c.luau",
+        "function graph_view(s) return { hide = { function() end, coroutine.create(function() end), {} } } end",
+    );
+    match view::graph_view(&dir.join("c.luau"), &snap, Limits::default()) {
+        view::Outcome::Failed(line) => assert!(line.contains("is function,"), "{line}"),
+        other => panic!("a function is not a node id: {other:?}"),
+    }
+    write(&dir, "b.luau", "function graph_view(s) return { labels = { a = 7 } } end");
+    match view::graph_view(&dir.join("b.luau"), &snap, Limits::default()) {
+        view::Outcome::Failed(line) => assert!(line.contains("is integer,"), "{line}"),
+        other => panic!("a number is not a label: {other:?}"),
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -667,4 +712,24 @@ fn the_committed_schema_is_the_generated_one() {
     let committed =
         std::fs::read_to_string(manifest::SCHEMA_PATH).expect("schema/plugin-manifest.schema.json");
     assert_eq!(committed, manifest::schema(), "regenerate with WRITE_SCHEMA=1");
+}
+
+#[test]
+fn a_dangling_manifest_link_is_refused_not_ignored() {
+    let dir = temp_dir("manifest-link");
+    let path = write(&dir, "demo.luau", "x = 1");
+    std::os::unix::fs::symlink(dir.join("gone.json"), dir.join("demo.manifest.json")).unwrap();
+    match check_one(&path, Some(&dir), Limits::default()).manifest {
+        manifest::Validity::Invalid { message } => assert!(!message.is_empty(), "{message}"),
+        other => panic!("a dangling manifest link is refused, not read as absent: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_label_at_the_cap_keeps_its_text_and_one_over_is_cut() {
+    assert_eq!(view::clean_label(&"x".repeat(view::MAX_LABEL_CHARS)).chars().count(), 120);
+    let over = view::clean_label(&"x".repeat(view::MAX_LABEL_CHARS + 1));
+    assert_eq!(over.chars().count(), 121, "120 and an ellipsis");
+    assert!(over.ends_with('…'), "{over}");
 }

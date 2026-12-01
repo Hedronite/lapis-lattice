@@ -303,7 +303,7 @@ mod tests {
 #[cfg(test)]
 mod view_tests {
     use crate::graph_data::edited;
-    use crate::{ViewEdits, viewed};
+    use crate::{Options, ViewEdits, viewed};
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
@@ -379,6 +379,26 @@ mod view_tests {
         let line = line.expect("one line");
         assert_eq!(line.lines().count(), 1);
         assert!(line.contains("demo"), "{line}");
+    }
+
+    #[test]
+    fn the_options_debug_shows_the_hook_without_running_it() {
+        let mut opts = Options {
+            vault_root: std::path::PathBuf::from("/v"),
+            lattice_url: "http://127.0.0.1:8080".into(),
+            seed: None,
+            title: "t".into(),
+            phantom_binary: None,
+            phantom_rows: vec!["one".into(), "two".into()],
+            phantom_truncated: false,
+            graph_view: None,
+        };
+        let none = format!("{opts:?}");
+        assert!(none.contains("graph_view: false"), "{none}");
+        assert!(none.contains("phantom_rows: 2"), "{none}");
+        opts.graph_view = Some(Arc::new(|_: &lapis_lattice::GraphSnapshot| Ok(ViewEdits::default())));
+        let some = format!("{opts:?}");
+        assert!(some.contains("graph_view: true"), "{some}");
     }
 
     #[test]

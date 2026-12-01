@@ -173,19 +173,8 @@ pub fn clean_label(text: &str) -> String {
     out
 }
 
+/// The value's own type name, from the engine rather than a match of our own:
+/// every arm a hand-written match adds is one more thing to keep true.
 fn type_name(v: &Value) -> &'static str {
-    match v {
-        Value::Nil => "nil",
-        Value::Boolean(_) => "a boolean",
-        Value::LightUserData(_) => "light userdata",
-        Value::Integer(_) | Value::Number(_) => "a number",
-        Value::String(_) => "a string",
-        Value::Table(_) => "a table",
-        Value::Function(_) => "a function",
-        Value::Thread(_) => "a thread",
-        Value::UserData(_) => "userdata",
-        Value::Error(_) => "an error",
-        Value::Other(_) => "a value",
-        _ => "a value",
-    }
+    v.type_name()
 }
