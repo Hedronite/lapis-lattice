@@ -106,6 +106,7 @@ struct Workspace {
     register: crate::vim::Register,
     command: Option<command::Prompt>,
     code_graph: crate::CodeGraphOverlay,
+    graph_view: Option<crate::GraphView>,
     /// The vault on disk, for the graph's per-vault memory and its error text.
     vault_root: std::path::PathBuf,
 }
@@ -155,6 +156,7 @@ impl Workspace {
             register: crate::vim::Register::default(),
             command: None,
             code_graph: crate::CodeGraphOverlay::absent(),
+            graph_view: None,
             vault_root: std::path::PathBuf::new(),
         };
         workspace.focus.focus(window, cx);
@@ -594,6 +596,7 @@ impl Workspace {
 
 pub fn open(opts: Options, services: Arc<dyn WorkspaceServices>) -> Result<(), DesktopError> {
     let code_graph = crate::CodeGraphOverlay::from_options(&opts);
+    let graph_view = opts.graph_view.clone();
     crate::log_to_stderr();
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
         gpui_omarchy::init(cx);
@@ -618,6 +621,7 @@ pub fn open(opts: Options, services: Arc<dyn WorkspaceServices>) -> Result<(), D
             let entity = cx.new(|cx| Workspace::new(services, window, cx));
             entity.update(cx, |this, cx| {
                 this.code_graph = code_graph;
+                this.graph_view = graph_view;
                 this.vault_root = vault_root;
                 this.start(window, cx);
             });

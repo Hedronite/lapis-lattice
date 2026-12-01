@@ -766,23 +766,13 @@ fn plugin_cmd(json: bool, command: PluginCommand) -> Result<()> {
         PluginCommand::Check(args) => {
             let only = args.path.as_deref().map(|p| dir.join(p));
             let reports = lua::check(&dir, only.as_deref(), limits);
-            let ok = lua::all_ok(&reports);
+            let ok = lua::all_ok(&reports)
+                && reports.iter().all(|r| !matches!(r.manifest, lua::manifest::Validity::Invalid { .. }));
             if json {
                 emit_json(&json!({ "dir": dir.display().to_string(), "plugins": reports, "ok": ok }))?;
             } else {
                 for r in &reports {
-                    match &r.status {
-                        lua::Status::Ok => {
-                            println!("ok      {}  {}", stale::printable(&r.name), stale::printable(&r.path))
-                        }
-                        lua::Status::Error { message } => {
-                            println!(
-                                "error   {}  {}: {message}",
-                                stale::printable(&r.name),
-                                stale::printable(&r.path)
-                            )
-                        }
-                    }
+                    println!("{}", r.human_line());
                 }
                 if reports.is_empty() {
                     println!("no plugins in {}", dir.display());
@@ -856,6 +846,21 @@ fn desktop(ctx: &Ctx, args: cli::DesktopArgs) -> Result<()> {
         Some(Err(e)) => (vec![format!("phantom: {e}")], false),
         None => (Vec::new(), false),
     };
+    // The one place Lua reaches the desktop: a closure the desktop calls with
+    // its snapshot. A plugin that defines `graph_view` owns the view; its
+    // failure is one line, and the graph is drawn unfiltered.
+    let graph_view: Option<lapis_desktop::GraphView> = lua::plugins_dir().map(|dir| {
+        let dir = dir.clone();
+        std::sync::Arc::new(move |snap: &lapis_lattice::GraphSnapshot| {
+            match lua::view::first(&dir, snap, lua::Limits::default()) {
+                lua::view::Outcome::Edits(edits) => {
+                    Ok(lapis_desktop::ViewEdits { hide: edits.hide, labels: edits.labels })
+                }
+                lua::view::Outcome::NoHook => Ok(lapis_desktop::ViewEdits::default()),
+                lua::view::Outcome::Failed(line) => Err(line),
+            }
+        }) as lapis_desktop::GraphView
+    });
     let opts = lapis_desktop::Options {
         vault_root: ctx.vault.root.clone(),
         lattice_url: ctx.lattice_url.clone(),
@@ -864,6 +869,7 @@ fn desktop(ctx: &Ctx, args: cli::DesktopArgs) -> Result<()> {
         phantom_binary,
         phantom_rows,
         phantom_truncated,
+        graph_view,
     };
     if args.check {
         let report = lapis_desktop::preflight(&opts);
