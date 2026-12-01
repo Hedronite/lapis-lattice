@@ -775,7 +775,7 @@ mod tests {
     /// Every `Scene` a layout path publishes, so a stripped publish cannot slip
     /// through: the window makes the newest one the scene it draws while the
     /// graph unfolds.
-    fn published_scenes(publishes: &mut Vec<Unfold>) -> Vec<Scene> {
+    fn published_scenes(publishes: &[Unfold]) -> Vec<Scene> {
         let scenes: Vec<Scene> = publishes
             .iter()
             .filter_map(|u| match u {
@@ -796,7 +796,7 @@ mod tests {
 
         let mut streamed = Vec::new();
         let laid = lay_out_streaming(&snap, seed, 3, &mut |u| streamed.push(u));
-        for scene in published_scenes(&mut streamed) {
+        for scene in published_scenes(&streamed) {
             assert_fields_carried(&snap, &scene, "streaming publish");
         }
         assert_fields_carried(&snap, &laid.scene, "streaming");
@@ -808,7 +808,7 @@ mod tests {
         assert!(memory.fits(snap.nodes.iter().map(|n| n.id.as_str())), "the memory covers the fixture");
         let mut warmed = Vec::new();
         let laid = lay_out_remembered(&snap, seed, 3, Some(&memory), &mut |u| warmed.push(u));
-        for scene in published_scenes(&mut warmed) {
+        for scene in published_scenes(&warmed) {
             assert_fields_carried(&snap, &scene, "remembered publish");
         }
         assert_fields_carried(&snap, &laid.scene, "remembered");
