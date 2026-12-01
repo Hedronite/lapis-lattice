@@ -194,7 +194,47 @@ Each plugin runs in its own Luau state with `sandbox(true)`, so the libraries it
 - drops a state after any memory or time-limit failure instead of reusing it;
 - gives every plugin a fresh state, so a global one plugin writes is invisible to the next.
 
-A plugin can compute and nothing more: no filesystem, process, network, environment, secret or Geode access exists in the state. There is no plugin API yet; the graph table and `graph_view` arrive with the next pack.
+A plugin can compute and nothing more: no filesystem, process, network, environment, secret or Geode access exists in the state.
+
+### The graph table
+
+A plugin that defines `graph_view(snapshot)` is asked to filter the desktop graph. The snapshot arrives as a plain table with the same field names as the JSON: `generated_at`, `vault`, `truncated`, `nodes` and `edges`, and on each node `id`, `path`, `title`, `domain`, `kind`, `degree`, `dangling`, `x`, `y`, `lang` and `rank`, and on each edge `src`, `dst`, `dst_raw`, `resolved`, `exact`, `confidence`, `reasons` and `weight`. A `None` field is `nil`. The table is a copy, frozen at every level: a write to it, or to any table inside it, raises instead of landing anywhere the plugin can read back, and nothing a plugin does reaches the host's snapshot.
+
+```lua
+function graph_view(s)
+  local hide, labels = {}, {}
+  for _, n in ipairs(s.nodes) do
+    if n.kind == "file" and n.degree == 0 then hide[#hide + 1] = n.id end
+    labels[n.id] = n.title
+  end
+  return { hide = hide, labels = labels }
+end
+```
+
+- `hide` is an array of node ids; a hidden node's edges go with it.
+- `labels` maps a node id to the text drawn in its place. Labels are trimmed of control characters and cut to 120 characters.
+- Unknown ids are dropped. A wrong type anywhere is an error.
+- The hook runs under the same limits as a plugin's own chunk, in a fresh state per call; the state is dropped afterwards.
+- One plugin owns the view: the first by file name that defines `graph_view`. Plugins are not composed, and a failing first hook does not hand the view to the next.
+- On any failure (an error, a wrong type, a timeout, the memory cap) the graph is drawn unfiltered and one line names the plugin and the error. With no plugin defining the hook, the desktop draws exactly what it draws today.
+
+### The manifest
+
+A plugin may ship `<name>.manifest.json` beside `<name>.luau`:
+
+```json
+{
+  "name": "demo",
+  "version": "0.1.0",
+  "app": "lapis",
+  "commands": [
+    { "name": "index", "argv": ["lapis", "refresh"], "surface": "action" },
+    { "name": "plugins", "argv": ["lapis", "plugin", "list"], "surface": "pane" }
+  ]
+}
+```
+
+`app` is one of `lapis`, `phantom`, `geode`, `facet`, `bezel` or `tops`; `surface` is `pane`, `action` or `status`. The file is validated against [`schema/plugin-manifest.schema.json`](schema/plugin-manifest.schema.json) with unknown fields refused, and `lapis plugin check` reports each plugin's manifest. **Nothing in a manifest is executed in this pack:** `argv` is data, no process is spawned, no path is resolved, and a manifest that names a script never runs it. The manifest loader gets the plugin loader's guards: a regular `.json` file directly in the plugins directory, under the 1 MiB cap, and a symlink that resolves outside the directory is refused.
 
 ## Using Lapis as a library
 

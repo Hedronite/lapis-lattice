@@ -7,6 +7,13 @@
 - Each plugin runs in its own Luau state with `sandbox(true)`; `require`, `loadstring`, `getfenv` and `setfenv` are removed before the sandbox freezes the globals, plugin files load as text only (bytecode is refused), and every state carries a 16 MiB memory cap and a 300 ms / 4,000,000-step interrupt. A state that hits a limit is dropped, never reused.
 - The battery in `src/lua/tests.rs` covers I/O, processes, environment, `require`, bytecode, the debug library, cross-plugin globals, endless loops inside `pcall`, memory growth, symlinks out of the directory, and a `.luau` file in the vault.
 
+### Lua plugins (L2): graph table, `graph_view`, manifest
+
+- A `graph_view(snapshot)` plugin sees the graph as a read-only table: the snapshot's own field names, `nil` for `None`, and the table frozen at every level, so a write raises. The table is a copy and never reaches the host's snapshot.
+- The hook returns `{ hide = {...}, labels = {...} }`. Rust drops unknown ids, trims control characters and cuts labels at 120 characters, and treats any wrong type as an error. It runs under the L1 limits in a fresh state per call, and one plugin owns the view: the first by file name. On any failure the graph is drawn unfiltered with one line naming the plugin, and with no hook the desktop is unchanged.
+- `lapis-desktop` gains a Lua-free seam: `Options::graph_view`, a `Fn(&GraphSnapshot) -> Result<ViewEdits, String>`, and `ViewEdits { hide, labels }`. `lapis-desktop` still has no `mlua` in its tree; the root crate supplies the closure.
+- `<name>.manifest.json` declares a plugin's name, version, target app and commands, is validated with `deny_unknown_fields` against `schema/plugin-manifest.schema.json` (generated with `schemars`; a test asserts the committed file matches), and is reported by `lapis plugin check`. Nothing in it is executed.
+
 ### Shared graph crate
 - New `lapis-graph` crate holds `GraphSnapshot`, `GraphNode`, `GraphEdge` and `SNAPSHOT_NODE_CAP`; `lapis-lattice` re-exports them from the same paths, so no caller changes. The crate depends on `serde` alone and is the contract Phantom's `graph` export writes.
 - The types gain optional code fields, omitted when `None`: `lang` and `rank` on a node; `exact`, `confidence`, `reasons` and `weight` on an edge. A Lapis snapshot keeps its exact bytes, pinned by a golden test over the fixture vault.

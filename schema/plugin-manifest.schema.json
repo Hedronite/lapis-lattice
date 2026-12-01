@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifest",
+  "description": "A plugin's declaration.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "app": {
+      "$ref": "#/$defs/App"
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Command"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "version",
+    "app",
+    "commands"
+  ],
+  "$defs": {
+    "App": {
+      "description": "The app a manifest targets.",
+      "type": "string",
+      "enum": [
+        "lapis",
+        "phantom",
+        "geode",
+        "facet",
+        "bezel",
+        "tops"
+      ]
+    },
+    "Command": {
+      "description": "One command the plugin declares.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "argv": {
+          "description": "Data only. Never spawned, never resolved.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "surface": {
+          "$ref": "#/$defs/Surface"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "argv",
+        "surface"
+      ]
+    },
+    "Surface": {
+      "description": "Where a command appears.",
+      "type": "string",
+      "enum": [
+        "pane",
+        "action",
+        "status"
+      ]
+    }
+  }
+}
