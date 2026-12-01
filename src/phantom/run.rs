@@ -62,14 +62,29 @@ pub const STDOUT_CAP: usize = 1 << 20;
 /// Bytes read from the child's stderr, which only feeds an error's last line.
 pub const STDERR_CAP: usize = 64 << 10;
 
-/// The environment a child keeps. Everything else, tokens included, is cleared.
-/// Phantom finds its data under `$PHANTOM_FRACTAL_DATA`, else `$HOME` (macOS)
-/// or `$XDG_DATA_HOME` (elsewhere), so those pass.
+/// The settings a `phantom-fractal` child reads itself, so they pass. The
+/// `PHANTOM_*` prefix is deliberately not allowlisted: a token named
+/// `PHANTOM_SOMETHING_TOKEN` must not reach the child just because a binary
+/// might read a Phantom setting.
+const CHILD_SETTINGS: [&str; 4] = [
+    // crates/phantom-fractal-store/src/lib.rs:779
+    "PHANTOM_FRACTAL_DATA",
+    // crates/phantom-fractal/src/ops/agents.rs:62
+    "PHANTOM_NU",
+    // crates/phantom-fractal/src/ops/fresh.rs:67
+    "PHANTOM_EXPECTED_HEAD",
+    // crates/phantom-fractal/src/ops/fresh.rs:73
+    "PHANTOM_EXPECTED_DIRTY",
+];
+
+/// The environment a child keeps: the process basics, the locale, and the
+/// settings [`CHILD_SETTINGS`] lists. Everything else, tokens included, is
+/// cleared.
 fn keep_env(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
     matches!(name.as_ref(), "PATH" | "HOME" | "XDG_DATA_HOME" | "TMPDIR" | "USER" | "LANG" | "TZ")
         || name.starts_with("LC_")
-        || name.starts_with("PHANTOM_")
+        || CHILD_SETTINGS.contains(&name.as_ref())
 }
 
 impl std::fmt::Display for RunError {

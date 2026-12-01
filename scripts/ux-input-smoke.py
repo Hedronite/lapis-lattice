@@ -317,7 +317,13 @@ s.send(b'\x1b')
 s.send(b' le')
 blocked_dirty = not s.editor_marker.exists()
 s.saved()
-s.send(b' le', 0.6)
+# A freshly written fixture editor's first exec can take longer than a fixed
+# sleep under load, so wait for the marker it writes rather than for a clock.
+s.send(b' le')
+deadline = time.monotonic() + 10
+while not s.editor_marker.exists() and time.monotonic() < deadline:
+    s.drain(0.05)
+s.drain(0.2)
 after_external = s.note.read_text()
 s.send(b'iX')
 s.send(b'\x1b')

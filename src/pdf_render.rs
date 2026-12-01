@@ -250,8 +250,13 @@ mod tests {
         let file = root.join("fixture.pdf");
         let script = root.join("worker.py");
         std::fs::write(&file, b"%PDF fixture").unwrap();
-        std::fs::write(&script,"#!/usr/bin/env python3\nimport os,sys,time\nfrom pathlib import Path\nPath(sys.argv[2]+'.pid').write_text(str(os.getpid()))\ntime.sleep(30)\n").unwrap();
+        std::fs::write(&script,"#!/usr/bin/env python3\nimport os,sys,time\nfrom pathlib import Path\nif '--warm' in sys.argv: sys.exit(0)\nPath(sys.argv[2]+'.pid').write_text(str(os.getpid()))\ntime.sleep(30)\n").unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Pay the freshly written worker's first exec before the two-second
+        // window opens, so the window measures cancellation and not the queue
+        // for a new file's first exec under load.
+        let warmed = std::process::Command::new(&script).arg("--warm").status().unwrap();
+        assert!(warmed.success(), "warming the worker: {warmed}");
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = cancel.clone();
         let path = file.clone();
