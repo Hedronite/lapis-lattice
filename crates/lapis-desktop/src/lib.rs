@@ -63,7 +63,38 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-#[derive(Debug, Clone)]
+/// What a graph_view hook asked the desktop to change. Plain Rust, so the
+/// hook itself can live outside this crate: nothing here knows about Lua.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ViewEdits {
+    /// Node ids to leave out of the drawing.
+    pub hide: std::collections::BTreeSet<String>,
+    /// Replacement display text, by node id.
+    pub labels: std::collections::BTreeMap<String, String>,
+}
+
+/// The seam: the desktop asks, another crate answers. A hook gets the snapshot
+/// and returns edits, or one line saying why not.
+pub type GraphView = std::sync::Arc<
+    dyn Fn(&lapis_lattice::GraphSnapshot) -> Result<ViewEdits, String> + Send + Sync,
+>;
+
+/// Apply a hook to `snap`. An `Err` leaves the graph exactly as it was and
+/// returns the one line to show: a plugin failure never breaks the graph.
+pub fn viewed(
+    snap: &lapis_lattice::GraphSnapshot,
+    hook: Option<&GraphView>,
+) -> (lapis_lattice::GraphSnapshot, Option<String>) {
+    let Some(hook) = hook else {
+        return (snap.clone(), None);
+    };
+    match hook(snap) {
+        Ok(edits) => (graph_data::edited(snap, &edits), None),
+        Err(line) => (snap.clone(), Some(line)),
+    }
+}
+
+#[derive(Clone)]
 pub struct Options {
     pub vault_root: PathBuf,
     pub lattice_url: String,
@@ -80,6 +111,23 @@ pub struct Options {
     pub phantom_rows: Vec<String>,
     /// The parser dropped further values, or marked the reply truncated.
     pub phantom_truncated: bool,
+    /// The optional `graph_view` hook. `None` is the graph as it is today.
+    pub graph_view: Option<GraphView>,
+}
+
+impl std::fmt::Debug for Options {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Options")
+            .field("vault_root", &self.vault_root)
+            .field("lattice_url", &self.lattice_url)
+            .field("seed", &self.seed)
+            .field("title", &self.title)
+            .field("phantom_binary", &self.phantom_binary)
+            .field("phantom_rows", &self.phantom_rows.len())
+            .field("phantom_truncated", &self.phantom_truncated)
+            .field("graph_view", &self.graph_view.is_some())
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -168,6 +216,7 @@ mod tests {
             phantom_binary: None,
             phantom_rows: Vec::new(),
             phantom_truncated: false,
+            graph_view: None,
         };
         let p = preflight(&o);
         assert_eq!(p.gpui_available, cfg!(feature = "gpui"));
@@ -249,5 +298,100 @@ mod tests {
         let toml = include_str!("../Cargo.toml");
         assert!(toml.contains("gpui-omarchy"));
         assert!(!toml.contains("gpui = \"0.2"));
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use crate::graph_data::edited;
+    use crate::{ViewEdits, viewed};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::Arc;
+
+    fn node(id: &str) -> lapis_lattice::GraphNode {
+        lapis_lattice::GraphNode {
+            id: id.into(),
+            path: Some(format!("{id}.md")),
+            title: id.to_uppercase(),
+            domain: None,
+            kind: Some("file".into()),
+            degree: 1,
+            dangling: false,
+            x: None,
+            y: None,
+            lang: None,
+            rank: None,
+        }
+    }
+
+    fn edge(src: &str, dst: &str) -> lapis_lattice::GraphEdge {
+        lapis_lattice::GraphEdge {
+            src: src.into(),
+            dst: dst.into(),
+            dst_raw: None,
+            resolved: true,
+            exact: None,
+            confidence: None,
+            reasons: None,
+            weight: None,
+        }
+    }
+
+    fn snapshot() -> lapis_lattice::GraphSnapshot {
+        lapis_lattice::GraphSnapshot {
+            generated_at: "2026-12-01T00:00:00Z".into(),
+            vault: "v".into(),
+            truncated: false,
+            nodes: vec![node("a"), node("b"), node("c")],
+            edges: vec![edge("a", "b"), edge("b", "c")],
+        }
+    }
+
+    #[test]
+    fn a_hidden_node_takes_its_edges_with_it() {
+        let snap = snapshot();
+        let edits = ViewEdits {
+            hide: ["b".to_string()].into_iter().collect::<BTreeSet<_>>(),
+            ..Default::default()
+        };
+        let out = edited(&snap, &edits);
+        assert_eq!(out.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "c"]);
+        assert!(out.edges.is_empty(), "every edge that touched b is gone: {:?}", out.edges);
+        assert_eq!(snap.nodes.len(), 3, "the snapshot is a copy's source and keeps its nodes");
+    }
+
+    #[test]
+    fn labels_replace_titles() {
+        let snap = snapshot();
+        let edits = ViewEdits {
+            labels: [("a".to_string(), "Alpha".to_string())].into_iter().collect::<BTreeMap<_, _>>(),
+            ..Default::default()
+        };
+        let out = edited(&snap, &edits);
+        assert_eq!(out.nodes[0].title, "Alpha");
+        assert_eq!(snap.nodes[0].title, "A", "the original keeps its title");
+    }
+
+    #[test]
+    fn a_hook_failure_draws_the_graph_unchanged_with_one_line() {
+        let snap = snapshot();
+        let hook: crate::GraphView = Arc::new(|_: &lapis_lattice::GraphSnapshot| Err("demo: kaboom".to_string()));
+        let (out, line) = viewed(&snap, Some(&hook));
+        assert_eq!(out, snap, "the graph is unfiltered");
+        let line = line.expect("one line");
+        assert_eq!(line.lines().count(), 1);
+        assert!(line.contains("demo"), "{line}");
+    }
+
+    #[test]
+    fn no_hook_is_the_snapshot_itself() {
+        let snap = snapshot();
+        let (out, line) = viewed(&snap, None);
+        assert_eq!(out, snap);
+        assert!(line.is_none());
+        let hook: crate::GraphView = Arc::new(|_: &lapis_lattice::GraphSnapshot| Ok(ViewEdits::default()));
+        let (out, line) = viewed(&snap, Some(&hook));
+        assert_eq!(out, snap, "an empty edit set is the same graph");
+        assert!(line.is_none());
     }
 }

@@ -28,6 +28,7 @@ impl Workspace {
                     self.vault_root.clone(),
                     Some(self.services.clone()),
                     seed.clone(),
+                    self.graph_view.clone(),
                     cx,
                 )
             });

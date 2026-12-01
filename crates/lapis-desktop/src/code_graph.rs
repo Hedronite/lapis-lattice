@@ -68,6 +68,7 @@ mod tests {
             phantom_binary: binary,
             phantom_rows: Vec::new(),
             phantom_truncated: false,
+            graph_view: None,
         }
     }
 

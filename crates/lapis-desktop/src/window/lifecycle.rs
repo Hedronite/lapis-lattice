@@ -10,11 +10,13 @@ impl Root {
         vault: PathBuf,
         services: Option<Arc<dyn crate::services::WorkspaceServices>>,
         seed: Option<String>,
+        graph_view: Option<crate::GraphView>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             vault,
             services,
+            graph_view,
             seed,
             snapshot: None,
             loading: false,
@@ -115,13 +117,14 @@ impl Root {
         (self.unfolding, self.unfolded, self.camera_held) = (Some(slot.clone()), false, false);
         (self.glide, self.camera_to) = (None, None);
         let (seed, layout, depth) = (self.seed.clone().unwrap_or_default(), self.layout, self.depth);
+        let self_graph_view = self.graph_view.clone();
         // The whole-vault map starts from where it last rested: in this session
         // from the board itself, on a fresh launch from the cache directory.
         let remembered = self.memory.clone();
         let task = cx.background_executor().spawn(async move {
             if layout == Layout::Rings {
                 return graph_data::scene_for(&vault, &seed, 2, false)
-                    .map(|scene| (None, graph_data::Laid { scene, sim: ForceSim::empty() }, None));
+                    .map(|scene| (None, graph_data::Laid { scene, sim: ForceSim::empty() }, None, None));
             }
             let snapshot = match cached {
                 Some(snapshot) => snapshot,
@@ -135,6 +138,10 @@ impl Root {
             if layout == Layout::Local && seed.is_empty() {
                 return Err("Open a note to choose the center of the local graph".to_string());
             }
+            // The hook runs once per load, on the whole snapshot, before the
+            // local cut: a hidden node cannot reappear by being near the seed.
+            let (snapshot, view_line) = crate::viewed(&snapshot, self_graph_view.as_ref());
+            let snapshot = Arc::new(snapshot);
             let scene = if layout == Layout::Local {
                 graph_data::within(&snapshot, &seed, depth)
             } else {
@@ -158,7 +165,7 @@ impl Root {
                     }
                 },
             );
-            Ok((Some(snapshot), laid, from_disk))
+            Ok((Some(snapshot), laid, from_disk, view_line))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -168,7 +175,7 @@ impl Root {
                 }
                 this.loading = false;
                 match result {
-                    Ok((snapshot, laid, from_disk)) => {
+                    Ok((snapshot, laid, from_disk, view_line)) => {
                         // Pins dropped in an earlier session come back with the map.
                         if let Some(memory) = &from_disk
                             && this.pins.is_empty()
@@ -178,7 +185,8 @@ impl Root {
                         this.snapshot = snapshot;
                         this.adopt(laid);
                         this.remember(cx);
-                        this.error = None;
+                        // A hook failure is one line; the graph above is unfiltered.
+                        this.error = view_line;
                     }
                     Err(error) => {
                         this.error = Some(graph_data::vault_relative(&this.vault, error));

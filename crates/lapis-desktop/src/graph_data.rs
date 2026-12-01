@@ -118,6 +118,41 @@ pub fn within(snap: &GraphSnapshot, seed: &str, depth: u32) -> GraphSnapshot {
     }
 }
 
+/// The snapshot after a hook's edits: hidden nodes and every edge that touched
+/// them are gone, and relabelled nodes carry the hook's text. A copy, so the
+/// snapshot the hook was given keeps its own values.
+pub fn edited(snap: &GraphSnapshot, edits: &crate::ViewEdits) -> GraphSnapshot {
+    let keep: std::collections::HashSet<&str> = snap
+        .nodes
+        .iter()
+        .map(|n| n.id.as_str())
+        .filter(|id| !edits.hide.contains(*id))
+        .collect();
+    GraphSnapshot {
+        generated_at: snap.generated_at.clone(),
+        vault: snap.vault.clone(),
+        truncated: snap.truncated,
+        nodes: snap
+            .nodes
+            .iter()
+            .filter(|n| keep.contains(n.id.as_str()))
+            .map(|n| {
+                let mut node = n.clone();
+                if let Some(label) = edits.labels.get(&n.id) {
+                    node.title = label.clone();
+                }
+                node
+            })
+            .collect(),
+        edges: snap
+            .edges
+            .iter()
+            .filter(|e| keep.contains(e.src.as_str()) && keep.contains(e.dst.as_str()))
+            .cloned()
+            .collect(),
+    }
+}
+
 /// Snapshot plus forces to a drawable scene. Split out from the I/O so the
 /// layout is testable without a vault.
 pub fn layout(snap: &GraphSnapshot, seed: &str, ticks: usize) -> Scene {

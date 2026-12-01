@@ -139,6 +139,8 @@ impl Layout {
 
 pub(crate) struct Root {
     services: Option<std::sync::Arc<dyn crate::services::WorkspaceServices>>,
+    /// The plugin hook, if one is installed. `None` draws the graph as it is.
+    graph_view: Option<crate::GraphView>,
     snapshot: Option<std::sync::Arc<lapis_lattice::GraphSnapshot>>,
     loading: bool,
     load_epoch: u64,
@@ -734,7 +736,8 @@ pub fn open(opts: Options) -> Result<(), DesktopError> {
         crate::theme::init(cx);
         let opened = cx.open_window(WindowOptions::default(), |window, cx| {
             cx.new(|cx| {
-                let mut root = Root::new(opts.vault_root.clone(), None, opts.seed.clone(), cx);
+                let mut root =
+                    Root::new(opts.vault_root.clone(), None, opts.seed.clone(), opts.graph_view.clone(), cx);
                 root.show(opts.seed.clone(), window, cx);
                 root
             })
