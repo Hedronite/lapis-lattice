@@ -21,6 +21,10 @@ confidence-threshold = 0.8
 
 [bans]
 multiple-versions = "warn"
+# Luau builds from `luau0-src` alone. These two arrive only with mlua's
+# `vendored` feature, which the Lua host does not use; CI fails if either
+# returns to the graph.
+deny = [{ name = "lua-src" }, { name = "luajit-src" }]
 # The path member lapis-desktop and the ratatui-textarea git rev have no version requirement.
 wildcards = "warn"
 highlight = "all"

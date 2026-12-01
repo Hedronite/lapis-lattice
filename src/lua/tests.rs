@@ -109,6 +109,39 @@ fn require_cannot_load_a_sibling_file_from_disk() {
 }
 
 #[test]
+fn the_sandbox_makes_the_globals_and_the_string_metatable_readonly() {
+    for (name, body) in [
+        ("string-metatable", "getmetatable('').__index = {}"),
+        ("setmetatable-g", "setmetatable(_G, {})"),
+        ("string-upper", "string.upper = nil"),
+        ("rawset-g", "rawset(_G, 'x', 1)"),
+    ] {
+        failed(name, body);
+    }
+}
+
+#[test]
+fn the_step_budget_stops_a_loop_on_its_own() {
+    // Steps tight, wall slack: only the interrupt's step count can stop this.
+    let limits = Limits { instructions: 50_000, wall_ms: 10_000, ..Limits::default() };
+    match run_with("steps", "while true do end", limits).status {
+        Status::Error { message } => assert!(message.contains("step budget"), "{message}"),
+        Status::Ok => panic!("the loop ran to the end"),
+    }
+}
+
+#[test]
+fn the_wall_budget_stops_a_loop_on_its_own() {
+    // Time tight, steps slack, and a little work per step so the step count
+    // stays low: only the clock can stop this.
+    let limits = Limits { instructions: 50_000_000, wall_ms: 300, memory_bytes: 256 << 20 };
+    match run_with("wall", "while true do local s = string.rep('x', 4096) end", limits).status {
+        Status::Error { message } => assert!(message.contains("time budget"), "{message}"),
+        Status::Ok => panic!("the loop ran to the end"),
+    }
+}
+
+#[test]
 fn real_luau_bytecode_is_refused_rather_than_run() {
     // Real Luau bytecode, not a Lua 5.1 header: Luau would run this if the
     // chunk were loaded in its default mode.

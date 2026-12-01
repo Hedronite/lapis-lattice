@@ -205,10 +205,11 @@ pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
     lua.set_interrupt(move |_| {
         let n = ticks.get() + 1;
         ticks.set(n);
-        if n > budget || started.elapsed() > wall {
-            return Err(mlua::Error::RuntimeError(
-                "plugin stopped: it passed its time or step budget".into(),
-            ));
+        if n > budget {
+            return Err(mlua::Error::RuntimeError("plugin stopped: it passed its step budget".into()));
+        }
+        if started.elapsed() > wall {
+            return Err(mlua::Error::RuntimeError("plugin stopped: it passed its time budget".into()));
         }
         Ok(VmState::Continue)
     });
