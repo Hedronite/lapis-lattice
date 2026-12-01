@@ -14,6 +14,8 @@ path = "junit.xml"
 
 [test-groups]
 exclusive-fs = { max-threads = 1 }
+# The Lua sandbox battery spins a tight Luau loop until a limit fires.
+lua-limits = { max-threads = 2 }
 # One PTY smoke at a time, and only when the rest of the suite is idle.
 pty = { max-threads = 1 }
 
@@ -27,6 +29,13 @@ filter = "binary(tui_input)"
 test-group = "pty"
 threads-required = "num-test-threads"
 slow-timeout = { period = "90s", terminate-after = 2 }
+
+# The Lua sandbox battery burns a core per test until its limit fires, and
+# done all at once it starves the 1s deadline in the phantom envelope tests.
+# Two threads keeps the proof and leaves the rest of the suite its cores.
+[[profile.ci.overrides]]
+filter = "test(/^lua::tests::/)"
+test-group = "lua-limits"
 
 # skill_nu downloads a pinned Nushell on first use. An advisory lock keeps
 # the other processes behind that download, and a killed holder does not
