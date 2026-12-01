@@ -75,9 +75,8 @@ pub struct ViewEdits {
 
 /// The seam: the desktop asks, another crate answers. A hook gets the snapshot
 /// and returns edits, or one line saying why not.
-pub type GraphView = std::sync::Arc<
-    dyn Fn(&lapis_lattice::GraphSnapshot) -> Result<ViewEdits, String> + Send + Sync,
->;
+pub type GraphView =
+    std::sync::Arc<dyn Fn(&lapis_lattice::GraphSnapshot) -> Result<ViewEdits, String> + Send + Sync>;
 
 /// Apply a hook to `snap`. An `Err` leaves the graph exactly as it was and
 /// returns the one line to show: a plugin failure never breaks the graph.
@@ -350,10 +349,8 @@ mod view_tests {
     #[test]
     fn a_hidden_node_takes_its_edges_with_it() {
         let snap = snapshot();
-        let edits = ViewEdits {
-            hide: ["b".to_string()].into_iter().collect::<BTreeSet<_>>(),
-            ..Default::default()
-        };
+        let edits =
+            ViewEdits { hide: ["b".to_string()].into_iter().collect::<BTreeSet<_>>(), ..Default::default() };
         let out = edited(&snap, &edits);
         assert_eq!(out.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "c"]);
         assert!(out.edges.is_empty(), "every edge that touched b is gone: {:?}", out.edges);
@@ -375,7 +372,8 @@ mod view_tests {
     #[test]
     fn a_hook_failure_draws_the_graph_unchanged_with_one_line() {
         let snap = snapshot();
-        let hook: crate::GraphView = Arc::new(|_: &lapis_lattice::GraphSnapshot| Err("demo: kaboom".to_string()));
+        let hook: crate::GraphView =
+            Arc::new(|_: &lapis_lattice::GraphSnapshot| Err("demo: kaboom".to_string()));
         let (out, line) = viewed(&snap, Some(&hook));
         assert_eq!(out, snap, "the graph is unfiltered");
         let line = line.expect("one line");

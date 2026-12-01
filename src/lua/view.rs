@@ -57,7 +57,10 @@ pub fn graph_view(plugin: &Path, snap: &GraphSnapshot, limits: Limits) -> Outcom
         Err(e) => return Outcome::Failed(format!("{}: {}", name_of(plugin), super::one_line(&e))),
     };
     let run = (|| -> mlua::Result<Result<Outcome, String>> {
-        lua.load(&source).set_name(format!("@{}", plugin.display())).set_mode(mlua::chunk::ChunkMode::Text).exec()?;
+        lua.load(&source)
+            .set_name(format!("@{}", plugin.display()))
+            .set_mode(mlua::chunk::ChunkMode::Text)
+            .exec()?;
         let hook: Value = lua.globals().get("graph_view")?;
         match hook {
             Value::Nil => Ok(Ok(Outcome::NoHook)),
@@ -69,11 +72,7 @@ pub fn graph_view(plugin: &Path, snap: &GraphSnapshot, limits: Limits) -> Outcom
                     Err(message) => Ok(Err(format!("{}: {message}", name_of(plugin)))),
                 }
             }
-            _ => Ok(Err(format!(
-                "{}: graph_view is {}, not a function",
-                name_of(plugin),
-                type_name(&hook)
-            ))),
+            _ => Ok(Err(format!("{}: graph_view is {}, not a function", name_of(plugin), type_name(&hook)))),
         }
     })();
     match run {
@@ -132,10 +131,17 @@ fn read_edits(value: Value, snap: &GraphSnapshot) -> mlua::Result<Result<Edits, 
                     for pair in map.pairs::<Value, Value>() {
                         let (k, v) = pair?;
                         let Value::String(key) = k else {
-                            return Ok(Err(format!("graph_view: a label key is {}, not a node id", type_name(&k))));
+                            return Ok(Err(format!(
+                                "graph_view: a label key is {}, not a node id",
+                                type_name(&k)
+                            )));
                         };
                         let Value::String(text) = v else {
-                            return Ok(Err(format!("graph_view: the label for '{}' is {}, not a string", key.to_str()?, type_name(&v))));
+                            return Ok(Err(format!(
+                                "graph_view: the label for '{}' is {}, not a string",
+                                key.to_str()?,
+                                type_name(&v)
+                            )));
                         };
                         let id = key.to_str()?.to_string();
                         if !known.contains(id.as_str()) {

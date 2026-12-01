@@ -469,11 +469,7 @@ fn the_table_is_read_only_at_both_levels_and_is_a_copy() {
 fn graph_view_hides_and_labels_nodes() {
     let snap = snapshot();
     let dir = temp_dir("view-hide");
-    write(
-        &dir,
-        "a.luau",
-        "function graph_view(s) return { hide = { 'b' }, labels = { a = 'Alpha' } } end",
-    );
+    write(&dir, "a.luau", "function graph_view(s) return { hide = { 'b' }, labels = { a = 'Alpha' } } end");
     match view::first(&dir, &snap, Limits::default()) {
         view::Outcome::Edits(edits) => {
             assert_eq!(edits.hide, ["b"].into_iter().map(String::from).collect());
@@ -492,7 +488,9 @@ fn unknown_ids_are_dropped_and_labels_are_cleaned() {
     write(
         &dir,
         "a.luau",
-        &format!("function graph_view(s) return {{ hide = {{ 'a', 'nope' }}, labels = {{ a = '{label}', nope = 'x' }} }} end"),
+        &format!(
+            "function graph_view(s) return {{ hide = {{ 'a', 'nope' }}, labels = {{ a = '{label}', nope = 'x' }} }} end"
+        ),
     );
     match view::first(&dir, &snap, Limits::default()) {
         view::Outcome::Edits(edits) => {
@@ -518,12 +516,17 @@ fn every_hook_failure_is_one_line_naming_the_plugin() {
         ("hidetype", "function graph_view(s) return { hide = 3 } end", "hide is"),
         ("notfn", "graph_view = 5", "not a function"),
         ("loop", "function graph_view(s) while true do end end", "budget"),
-        ("mem", "function graph_view(s) local t = {} while true do t[#t + 1] = string.rep('x', 4096) end end", "memory"),
+        (
+            "mem",
+            "function graph_view(s) local t = {} while true do t[#t + 1] = string.rep('x', 4096) end end",
+            "memory",
+        ),
     ];
     for (name, body, want) in cases {
         let path = write(&dir, &format!("{name}.luau"), body);
         // The memory case gets a long clock, so the cap, not the wall, stops it.
-        let limits = if name == "mem" { Limits { wall_ms: 5_000, ..Limits::default() } } else { Limits::default() };
+        let limits =
+            if name == "mem" { Limits { wall_ms: 5_000, ..Limits::default() } } else { Limits::default() };
         let out = view::graph_view(&path, &snap, limits);
         match out {
             view::Outcome::Failed(line) => {
@@ -661,6 +664,7 @@ fn the_committed_schema_is_the_generated_one() {
         std::fs::write(manifest::SCHEMA_PATH, manifest::schema()).unwrap();
         return;
     }
-    let committed = std::fs::read_to_string(manifest::SCHEMA_PATH).expect("schema/plugin-manifest.schema.json");
+    let committed =
+        std::fs::read_to_string(manifest::SCHEMA_PATH).expect("schema/plugin-manifest.schema.json");
     assert_eq!(committed, manifest::schema(), "regenerate with WRITE_SCHEMA=1");
 }

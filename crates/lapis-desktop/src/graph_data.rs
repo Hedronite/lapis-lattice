@@ -122,12 +122,8 @@ pub fn within(snap: &GraphSnapshot, seed: &str, depth: u32) -> GraphSnapshot {
 /// them are gone, and relabelled nodes carry the hook's text. A copy, so the
 /// snapshot the hook was given keeps its own values.
 pub fn edited(snap: &GraphSnapshot, edits: &crate::ViewEdits) -> GraphSnapshot {
-    let keep: std::collections::HashSet<&str> = snap
-        .nodes
-        .iter()
-        .map(|n| n.id.as_str())
-        .filter(|id| !edits.hide.contains(*id))
-        .collect();
+    let keep: std::collections::HashSet<&str> =
+        snap.nodes.iter().map(|n| n.id.as_str()).filter(|id| !edits.hide.contains(*id)).collect();
     GraphSnapshot {
         generated_at: snap.generated_at.clone(),
         vault: snap.vault.clone(),

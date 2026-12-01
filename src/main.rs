@@ -873,10 +873,9 @@ fn desktop(ctx: &Ctx, args: cli::DesktopArgs) -> Result<()> {
         let dir = dir.clone();
         std::sync::Arc::new(move |snap: &lapis_lattice::GraphSnapshot| {
             match lua::view::first(&dir, snap, lua::Limits::default()) {
-                lua::view::Outcome::Edits(edits) => Ok(lapis_desktop::ViewEdits {
-                    hide: edits.hide,
-                    labels: edits.labels,
-                }),
+                lua::view::Outcome::Edits(edits) => {
+                    Ok(lapis_desktop::ViewEdits { hide: edits.hide, labels: edits.labels })
+                }
                 lua::view::Outcome::NoHook => Ok(lapis_desktop::ViewEdits::default()),
                 lua::view::Outcome::Failed(line) => Err(line),
             }

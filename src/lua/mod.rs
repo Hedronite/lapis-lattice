@@ -195,7 +195,15 @@ pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
     }
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
-        Err(e) => return Report { name, path: shown, limits, manifest, status: Status::Error { message: format!("cannot read the plugin: {e}") } },
+        Err(e) => {
+            return Report {
+                name,
+                path: shown,
+                limits,
+                manifest,
+                status: Status::Error { message: format!("cannot read the plugin: {e}") },
+            };
+        }
     };
     let source = match std::str::from_utf8(&bytes) {
         Ok(s) => s.to_owned(),

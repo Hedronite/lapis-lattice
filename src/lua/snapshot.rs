@@ -45,10 +45,13 @@ pub fn table(lua: &Lua, snap: &GraphSnapshot) -> mlua::Result<Table> {
         t.set("dst", e.dst.as_str())?;
         set_opt(&t, "dst_raw", e.dst_raw.as_deref())?;
         t.set("resolved", e.resolved)?;
-        t.set("exact", match e.exact {
-            Some(v) => Value::Boolean(v),
-            None => Value::Nil,
-        })?;
+        t.set(
+            "exact",
+            match e.exact {
+                Some(v) => Value::Boolean(v),
+                None => Value::Nil,
+            },
+        )?;
         set_opt_num(&t, "confidence", e.confidence)?;
         match &e.reasons {
             Some(rs) => {

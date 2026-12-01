@@ -64,7 +64,9 @@ pub enum Validity {
     /// No `<name>.manifest.json` beside the plugin.
     Absent,
     Valid(Manifest),
-    Invalid { message: String },
+    Invalid {
+        message: String,
+    },
 }
 
 /// `plugins/<name>.manifest.json` for the plugin at `plugin`.
@@ -82,7 +84,8 @@ pub fn load(plugin: &Path, dir: &Path) -> Result<Option<Manifest>, String> {
     }
     super::allowed(&path, dir, "json")?;
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read the manifest: {e}"))?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| "refused: the manifest is not UTF-8 text".to_string())?;
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| "refused: the manifest is not UTF-8 text".to_string())?;
     serde_json::from_str::<Manifest>(text).map(Some).map_err(|e| format!("invalid manifest: {e}"))
 }
 
@@ -90,8 +93,8 @@ pub fn load(plugin: &Path, dir: &Path) -> Result<Option<Manifest>, String> {
 /// committed file is the artifact, and the test is what keeps them equal.
 #[cfg(test)]
 pub fn schema() -> String {
-    let mut out = serde_json::to_string_pretty(&schemars::schema_for!(Manifest))
-        .unwrap_or_else(|_| "{}".to_string());
+    let mut out =
+        serde_json::to_string_pretty(&schemars::schema_for!(Manifest)).unwrap_or_else(|_| "{}".to_string());
     out.push('\n');
     out
 }
