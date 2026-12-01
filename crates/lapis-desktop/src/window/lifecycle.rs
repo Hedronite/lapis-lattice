@@ -122,11 +122,9 @@ impl Root {
         // from the board itself, on a fresh launch from the cache directory.
         let remembered = self.memory.clone();
         let task = cx.background_executor().spawn(async move {
-            if layout == Layout::Rings {
-                return graph_data::scene_for(&vault, &seed, 2, false)
-                    .map(|scene| (None, graph_data::Laid { scene, sim: ForceSim::empty() }, None, None));
-            }
-            let snapshot = match cached {
+            // One acquisition for every layout, so the rings cannot miss the
+            // hook and the cache never holds a hook's output.
+            let raw = match cached {
                 Some(snapshot) => snapshot,
                 None => Arc::new(match services {
                     Some(service) => service.graph_snapshot()?,
@@ -138,15 +136,10 @@ impl Root {
             if layout == Layout::Local && seed.is_empty() {
                 return Err("Open a note to choose the center of the local graph".to_string());
             }
-            // The hook runs once per load, on the whole snapshot, before the
-            // local cut: a hidden node cannot reappear by being near the seed.
-            let (snapshot, view_line) = crate::viewed(&snapshot, self_graph_view.as_ref());
-            let snapshot = Arc::new(snapshot);
-            let scene = if layout == Layout::Local {
-                graph_data::within(&snapshot, &seed, depth)
-            } else {
-                (*snapshot).clone()
-            };
+            // The hook runs once per load, on the raw snapshot and never on its
+            // own output: the cache keeps the raw graph, so a hook that stops
+            // hiding, or fails, shows the unfiltered graph next time.
+            let (raw, drawn, edits, view_line) = crate::load_view(raw, self_graph_view.as_ref());
             // Settle off-thread, publishing as it goes so the board can show the graph
             // unfolding. Subsequent dragging uses the existing live simulation.
             let from_disk = match (layout, &remembered) {
@@ -154,18 +147,36 @@ impl Root {
                 _ => None,
             };
             let memory = if layout == Layout::Global { remembered.or(from_disk.clone()) } else { None };
-            let laid = graph_data::lay_out_remembered(
-                &scene,
-                &seed,
-                graph_data::SETTLE_TICKS,
-                memory.as_deref(),
-                &mut |u| {
-                    if let Ok(mut latest) = slot.lock() {
-                        u.into_slot(&mut latest);
-                    }
+            let laid = match layout {
+                // The rings lay out an ego scene, not a snapshot: the same edits
+                // are applied to that scene, so hidden nodes leave the ring too.
+                Layout::Rings => match graph_data::scene_for(&vault, &seed, 2, false) {
+                    Ok(base) => graph_data::Laid {
+                        scene: crate::edit_scene(&base, &edits),
+                        sim: ForceSim::empty(),
+                    },
+                    Err(error) => return Err(error),
                 },
-            );
-            Ok((Some(snapshot), laid, from_disk, view_line))
+                Layout::Local | Layout::Global => {
+                    let scene = if layout == Layout::Local {
+                        graph_data::within(&drawn, &seed, depth)
+                    } else {
+                        drawn.clone()
+                    };
+                    graph_data::lay_out_remembered(
+                        &scene,
+                        &seed,
+                        graph_data::SETTLE_TICKS,
+                        memory.as_deref(),
+                        &mut |u| {
+                            if let Ok(mut latest) = slot.lock() {
+                                u.into_slot(&mut latest);
+                            }
+                        },
+                    )
+                }
+            };
+            Ok((Some(raw), laid, from_disk, view_line))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;

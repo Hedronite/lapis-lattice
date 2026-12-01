@@ -78,19 +78,74 @@ pub struct ViewEdits {
 pub type GraphView =
     std::sync::Arc<dyn Fn(&lapis_lattice::GraphSnapshot) -> Result<ViewEdits, String> + Send + Sync>;
 
+/// Ask the hook, and nothing else: the edits it returned, or the one line that
+/// says why there are none. Whatever needs a different representation — a
+/// snapshot for the global and local layouts, a scene for the rings — applies
+/// these edits itself, so every layout asks the same question once per load.
+pub fn view_edits(
+    snap: &lapis_lattice::GraphSnapshot,
+    hook: Option<&GraphView>,
+) -> (ViewEdits, Option<String>) {
+    let Some(hook) = hook else {
+        return (ViewEdits::default(), None);
+    };
+    match hook(snap) {
+        Ok(edits) => (edits, None),
+        Err(line) => (ViewEdits::default(), Some(line)),
+    }
+}
+
+/// The scene after a hook's edits: hidden nodes and every edge that touched
+/// them are gone, indices are remapped so the rest of the scene stays valid,
+/// and relabelled nodes carry the hook's text. This is the rings path, which
+/// lays out an ego ring rather than a snapshot; the global and local paths use
+/// [`edited`], and both are fed by the same [`crate::view_edits`] answer.
+pub fn edit_scene(scene: &crate::scene::Scene, edits: &ViewEdits) -> crate::scene::Scene {
+    let mut moved: Vec<Option<usize>> = vec![None; scene.nodes.len()];
+    let mut nodes: Vec<crate::scene::Node> = Vec::new();
+    for (i, n) in scene.nodes.iter().enumerate() {
+        if edits.hide.contains(&n.id) {
+            continue;
+        }
+        moved[i] = Some(nodes.len());
+        let mut node = n.clone();
+        if let Some(label) = edits.labels.get(&n.id) {
+            node.label = label.clone();
+        }
+        nodes.push(node);
+    }
+    let edges = scene
+        .edges
+        .iter()
+        .filter_map(|e| {
+            let (from, to) = (moved.get(e.from).copied().flatten()?, moved.get(e.to).copied().flatten()?);
+            Some(crate::scene::Edge { from, to, ..e.clone() })
+        })
+        .collect();
+    crate::scene::Scene { nodes, edges, truncated: scene.truncated }
+}
+
 /// Apply a hook to `snap`. An `Err` leaves the graph exactly as it was and
 /// returns the one line to show: a plugin failure never breaks the graph.
 pub fn viewed(
     snap: &lapis_lattice::GraphSnapshot,
     hook: Option<&GraphView>,
 ) -> (lapis_lattice::GraphSnapshot, Option<String>) {
-    let Some(hook) = hook else {
-        return (snap.clone(), None);
-    };
-    match hook(snap) {
-        Ok(edits) => (graph_data::edited(snap, &edits), None),
-        Err(line) => (snap.clone(), Some(line)),
-    }
+    let (edits, line) = view_edits(snap, hook);
+    (graph_data::edited(snap, &edits), line)
+}
+
+/// One graph load. The hook runs on the raw snapshot, never on its own output:
+/// the caller caches `raw` and builds the drawing from `drawn`. A hook that
+/// fails or is removed therefore shows the unfiltered graph on the next load,
+/// and a label a hook appends is appended once, not once per reload.
+pub fn load_view(
+    raw: std::sync::Arc<lapis_lattice::GraphSnapshot>,
+    hook: Option<&GraphView>,
+) -> (std::sync::Arc<lapis_lattice::GraphSnapshot>, lapis_lattice::GraphSnapshot, ViewEdits, Option<String>) {
+    let (edits, line) = view_edits(&raw, hook);
+    let drawn = graph_data::edited(&raw, &edits);
+    (raw, drawn, edits, line)
 }
 
 #[derive(Clone)]
@@ -336,6 +391,16 @@ mod view_tests {
         }
     }
 
+    fn with_x() -> lapis_lattice::GraphSnapshot {
+        let mut snap = snapshot();
+        let mut x = snap.nodes[0].clone();
+        x.id = "x".into();
+        x.path = Some("x.md".into());
+        x.title = "X".into();
+        snap.nodes.push(x);
+        snap
+    }
+
     fn snapshot() -> lapis_lattice::GraphSnapshot {
         lapis_lattice::GraphSnapshot {
             generated_at: "2026-12-01T00:00:00Z".into(),
@@ -399,6 +464,90 @@ mod view_tests {
         opts.graph_view = Some(Arc::new(|_: &lapis_lattice::GraphSnapshot| Ok(ViewEdits::default())));
         let some = format!("{opts:?}");
         assert!(some.contains("graph_view: true"), "{some}");
+    }
+
+    #[test]
+    fn a_hook_that_stops_between_loads_shows_the_unfiltered_graph() {
+        // Load one: hook A hides x. Load two: hook A fails. The cache holds the
+        // raw snapshot, so load two sees x again, plus the one line.
+        let raw = std::sync::Arc::new(with_x());
+        let hide: crate::GraphView = Arc::new(|_: &lapis_lattice::GraphSnapshot| {
+            Ok(ViewEdits { hide: ["x".to_string()].into_iter().collect(), ..Default::default() })
+        });
+        let (cached, drawn, _edits, line) = crate::load_view(raw.clone(), Some(&hide));
+        assert!(drawn.nodes.iter().all(|n| n.id != "x"), "x is hidden on the first load");
+        assert_eq!(cached.nodes.len(), raw.nodes.len(), "the cache keeps every node");
+        assert!(line.is_none());
+
+        let failing: crate::GraphView =
+            Arc::new(|_: &lapis_lattice::GraphSnapshot| Err("demo: kaboom".into()));
+        let (_cached, drawn, _edits, line) = crate::load_view(cached, Some(&failing));
+        assert!(
+            drawn.nodes.iter().any(|n| n.id == "x"),
+            "x is back, not the previous filter: {:?}",
+            drawn.nodes
+        );
+        let line = line.expect("one line for the failure");
+        assert_eq!(line.lines().count(), 1, "{line}");
+    }
+
+    #[test]
+    fn a_label_appending_hook_appends_once_per_load_not_once_per_reload() {
+        let raw = std::sync::Arc::new(snapshot());
+        let star: crate::GraphView = Arc::new(|snap: &lapis_lattice::GraphSnapshot| {
+            Ok(ViewEdits {
+                labels: snap.nodes.iter().map(|n| (n.id.clone(), format!("{}*", n.title))).collect(),
+                ..Default::default()
+            })
+        });
+        let (cached, drawn, _edits, _line) = crate::load_view(raw, Some(&star));
+        assert_eq!(drawn.nodes[0].title, "A*");
+        let (_cached, drawn, _edits, _line) = crate::load_view(cached, Some(&star));
+        assert_eq!(drawn.nodes[0].title, "A*", "the second load labels the raw title, not A**");
+    }
+
+    #[test]
+    fn a_hidden_node_is_absent_from_a_ring_scene_and_a_label_applies_there() {
+        // The rings layout lays out a scene rather than a snapshot; the same
+        // edits must drop the node, its edges and the index shift with it.
+        use crate::scene::{Edge, Node, Scene};
+        let node = |id: &str| Node {
+            id: id.into(),
+            label: id.to_uppercase(),
+            depth: 1,
+            x: 0.,
+            y: 0.,
+            degree: 1,
+            dangling: false,
+            is_seed: false,
+            kind: None,
+            lang: None,
+        };
+        let scene = Scene {
+            nodes: vec![node("a"), node("b"), node("c")],
+            edges: vec![
+                Edge { from: 0, to: 1, dir: "out".into(), exact: None },
+                Edge { from: 1, to: 2, dir: "out".into(), exact: None },
+            ],
+            truncated: false,
+        };
+        let edits = ViewEdits {
+            hide: ["b".to_string()].into_iter().collect(),
+            labels: [("c".to_string(), "Gamma".to_string())].into_iter().collect(),
+        };
+        let out = crate::edit_scene(&scene, &edits);
+        assert_eq!(out.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "c"]);
+        assert!(out.edges.is_empty(), "both edges touched b: {:?}", out.edges);
+        assert_eq!(out.nodes[1].label, "Gamma");
+        assert_eq!(scene.nodes[1].label, "B", "the source scene keeps its label");
+        // The one edge a, c would need if it existed is remapped, not left stale.
+        let kept = Scene {
+            nodes: scene.nodes.clone(),
+            edges: vec![Edge { from: 0, to: 2, dir: "out".into(), exact: None }],
+            truncated: false,
+        };
+        let out = crate::edit_scene(&kept, &edits);
+        assert_eq!((out.edges[0].from, out.edges[0].to), (0, 1), "indices follow the nodes");
     }
 
     #[test]
