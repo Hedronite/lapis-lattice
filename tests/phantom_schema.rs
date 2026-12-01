@@ -238,6 +238,7 @@ fn lapis_check(binary: &Path) -> std::process::Output {
 fn g5b_desktop_check_exits_non_zero_on_a_wrong_schema() {
     let _g = serial();
     let bin = printing("check-schema-2", r#"{"ok":true,"data":null,"error":null,"schema":2}"#);
+    warm(&bin);
     let out = lapis_check(&bin);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -346,8 +347,8 @@ fn g5e_a_panic_after_spawn_stops_the_child_and_its_group() {
         }
         panic!("test hook: panic after spawn");
     })));
-    let t0 = Instant::now();
     warm(&bin);
+    let t0 = Instant::now();
     let r = std::panic::catch_unwind(|| run::run_within(&bin, &["version"], Duration::from_secs(20)));
     run::AFTER_SPAWN.set(None);
     assert!(r.is_err(), "the hook panics");
