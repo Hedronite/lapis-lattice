@@ -190,6 +190,19 @@ fn listing_takes_only_luau_files_in_that_directory() {
 }
 
 #[test]
+fn a_state_that_hit_a_limit_is_not_reused() {
+    let dir = temp_dir("discard");
+    write(&dir, "a-greedy.luau", "local t = {} while true do t[#t + 1] = string.rep('x', 4096) end");
+    write(&dir, "b-clean.luau", "local ok = 1 + 1");
+    let roomy = Limits { wall_ms: 10_000, ..Limits::default() };
+    let reports = check(&dir, None, roomy);
+    assert_eq!(reports.len(), 2);
+    assert!(!reports[0].status.is_ok(), "the greedy plugin is stopped");
+    assert!(reports[1].status.is_ok(), "the next plugin starts in a fresh state: {:?}", reports[1]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn one_failing_plugin_never_stops_the_next() {
     let dir = temp_dir("order");
     write(&dir, "a-bad.luau", "error('no')");
