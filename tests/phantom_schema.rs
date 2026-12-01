@@ -40,7 +40,7 @@ fn temp_dir(name: &str) -> PathBuf {
 /// A stub `phantom-fractal` with `body` after the shebang.
 fn script(name: &str, body: &str) -> PathBuf {
     let bin = temp_dir(name).join(discover::BINARY);
-    std::fs::write(&bin, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::write(&bin, format!("#!/bin/sh\n[ \"$1\" = --warm ] && exit 0\n{body}\n")).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     bin
 }
@@ -49,6 +49,15 @@ fn script(name: &str, body: &str) -> PathBuf {
 fn printing(name: &str, stdout: &str) -> PathBuf {
     assert!(!stdout.contains('\''), "fixture must not contain a single quote");
     script(name, &format!("printf '%s' '{stdout}'"))
+}
+
+/// Pay a freshly written stub's first exec before a test times it.
+fn warm(bin: &Path) {
+    let status = std::process::Command::new(bin)
+        .arg("--warm")
+        .status()
+        .unwrap_or_else(|e| panic!("warming {}: {e}", bin.display()));
+    assert!(status.success(), "warming {}: {status}", bin.display());
 }
 
 fn parse(raw: &str) -> Result<envelope::Reply, ParseError> {
@@ -197,12 +206,14 @@ fn g5b_refusal_comes_before_data() {
 fn g5b_run_refuses_a_wrong_schema() {
     let _g = serial();
     let bin = printing("run-schema-2", r#"{"ok":true,"data":null,"error":null,"schema":2}"#);
+    warm(&bin);
     let r = run::run(&bin, &["version"]);
     assert!(matches!(r, Err(RunError::Envelope(ParseError::Schema(Schema::Number(_))))), "{r:?}");
     let bin = script(
         "run-schema-2-exit-3",
         r#"printf '%s' '{"ok":false,"data":null,"error":{"kind":"not_found","message":"m","exit":3},"schema":2}'; exit 3"#,
     );
+    warm(&bin);
     let r = run::run(&bin, &["version"]);
     assert!(matches!(r, Err(RunError::Envelope(ParseError::Schema(_)))), "{r:?}");
 }
@@ -251,6 +262,7 @@ fn g5c_probe_reads_the_real_version_line() {
         "probe-bin",
         &format!("printf '%s\\n' \"$*\" >> '{}'\nprintf '%s' '{VERSION}'", log.display()),
     );
+    warm(&bin);
     let reply = run::run(&bin, &["version"]).unwrap();
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "--json version\n");
     let data = reply.envelope.data.unwrap();
@@ -300,6 +312,7 @@ fn g5c_a_binary_that_rejects_unknown_flags_is_a_typed_error() {
         "for a in \"$@\"; do case \"$a\" in -*) echo \"error: unexpected argument '$a' found\" >&2; exit 2;; esac; done\n\
          printf '%s' '{\"ok\":true,\"data\":null,\"error\":null,\"schema\":1}'",
     );
+    warm(&bin);
     let r = std::panic::catch_unwind(|| run::run(&bin, &["version"])).expect("no panic");
     match r {
         Err(e @ RunError::Failed { status: 2, .. }) => {
@@ -334,6 +347,7 @@ fn g5e_a_panic_after_spawn_stops_the_child_and_its_group() {
         panic!("test hook: panic after spawn");
     })));
     let t0 = Instant::now();
+    warm(&bin);
     let r = std::panic::catch_unwind(|| run::run_within(&bin, &["version"], Duration::from_secs(20)));
     run::AFTER_SPAWN.set(None);
     assert!(r.is_err(), "the hook panics");

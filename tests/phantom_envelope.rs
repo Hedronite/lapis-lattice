@@ -41,7 +41,7 @@ fn stub(dir: &Path, name: &str, stdout: &str, code: i32) -> (PathBuf, PathBuf) {
     let p = dir.join(name);
     let calls = dir.join(format!("{name}.calls"));
     let body = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nprintf '%s' '{stdout}'\nexit {code}\n",
+        "#!/bin/sh\n[ \"$1\" = --warm ] && exit 0\nprintf '%s\\n' \"$*\" >> '{}'\nprintf '%s' '{stdout}'\nexit {code}\n",
         calls.display()
     );
     std::fs::write(&p, body).unwrap();
@@ -153,6 +153,7 @@ fn g3c_malformed_envelopes_are_typed_errors() {
 fn g3c_run_keeps_a_non_zero_status_that_carries_the_envelope() {
     let _g = serial();
     let (bin, log) = phantom_stub(NOT_FOUND, 3);
+    warm(&bin);
     let reply = run::run(&bin, &["version"]).unwrap();
     assert_eq!(reply.envelope.error.unwrap().exit, 3);
     assert_eq!(calls(&log), ["--json version"]);
@@ -162,6 +163,7 @@ fn g3c_run_keeps_a_non_zero_status_that_carries_the_envelope() {
 fn g3c_run_status_outside_zero_through_six_is_a_typed_error() {
     let _g = serial();
     let (bin, _) = phantom_stub(NOT_FOUND, 9);
+    warm(&bin);
     assert!(matches!(run::run(&bin, &["version"]), Err(RunError::UnknownStatus { status: Some(9), .. })));
 }
 
@@ -169,6 +171,7 @@ fn g3c_run_status_outside_zero_through_six_is_a_typed_error() {
 fn g3c_run_non_zero_status_without_an_envelope_is_a_typed_error() {
     let _g = serial();
     let (bin, _) = phantom_stub("thread main panicked", 1);
+    warm(&bin);
     assert!(matches!(run::run(&bin, &["version"]), Err(RunError::Failed { status: 1, .. })));
 }
 
@@ -176,6 +179,7 @@ fn g3c_run_non_zero_status_without_an_envelope_is_a_typed_error() {
 fn g3c_run_zero_status_with_bad_stdout_is_a_typed_error() {
     let _g = serial();
     let (bin, _) = phantom_stub("hello", 0);
+    warm(&bin);
     assert!(matches!(run::run(&bin, &["version"]), Err(RunError::Envelope(ParseError::NotEnvelope(_)))));
 }
 
@@ -184,8 +188,9 @@ fn g3c_run_killed_by_a_signal_is_a_typed_error() {
     let _g = serial();
     let dir = temp_dir("signal");
     let bin = dir.join(discover::BINARY);
-    std::fs::write(&bin, "#!/bin/sh\nkill -9 $$\n").unwrap();
+    std::fs::write(&bin, "#!/bin/sh\n[ \"$1\" = --warm ] && exit 0\nkill -9 $$\n").unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    warm(&bin);
     assert!(matches!(run::run(&bin, &["version"]), Err(RunError::UnknownStatus { status: None, .. })));
 }
 
@@ -196,6 +201,7 @@ fn g0c_recheck_passes_and_run_spawns_once() {
     let _g = serial();
     let (bin, log) = phantom_stub(SUCCESS, 0);
     assert!(run::recheck(&bin).is_ok());
+    warm(&bin);
     assert!(run::run(&bin, &["version"]).unwrap().envelope.ok);
     assert_eq!(calls(&log), ["--json version"]);
 }
@@ -322,7 +328,7 @@ fn the_child_sees_only_allowlisted_environment() {
     let bin = script(
         "env-stub",
         &format!(
-            "printf '%s|%s|%s|%s|%s|%s|%s|%s|%s' \"$LAPIS_TEST_SECRET\" \"$PHANTOM_TEST_SETTING\" \"$PATH\" \"$XDG_DATA_HOME\" \"$PHANTOM_FRACTAL_DATA\" \"$PHANTOM_NU\" \"$PHANTOM_EXPECTED_HEAD\" \"$PHANTOM_FAKE_TOKEN\" \"$PHANTOM_X_SECRET\" > '{}'\nprintf '%s' '{SUCCESS}'",
+            "printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' \"$LAPIS_TEST_SECRET\" \"$PHANTOM_TEST_SETTING\" \"$PATH\" \"$XDG_DATA_HOME\" \"$PHANTOM_FRACTAL_DATA\" \"$PHANTOM_NU\" \"$PHANTOM_EXPECTED_HEAD\" \"$PHANTOM_EXPECTED_DIRTY\" \"$PHANTOM_FAKE_TOKEN\" \"$PHANTOM_X_SECRET\" > '{}'\nprintf '%s' '{SUCCESS}'",
             seen.display()
         ),
     );
@@ -334,11 +340,13 @@ fn the_child_sees_only_allowlisted_environment() {
         std::env::set_var("PHANTOM_FRACTAL_DATA", "/phantom-data/custom");
         std::env::set_var("PHANTOM_NU", "/opt/nu");
         std::env::set_var("PHANTOM_EXPECTED_HEAD", "0123456789abcdef0123456789abcdef01234567");
+        std::env::set_var("PHANTOM_EXPECTED_DIRTY", "dirty-fixture");
         std::env::set_var("PHANTOM_FAKE_TOKEN", "planted-token-should-not-pass");
         std::env::set_var("PHANTOM_X_SECRET", "planted-secret-should-not-pass");
     }
     let xdg = std::env::var_os("XDG_DATA_HOME");
     unsafe { std::env::set_var("XDG_DATA_HOME", "/phantom-data") };
+    warm(&bin);
     let r = run::run(&bin, &["version"]);
     unsafe {
         for name in [
@@ -347,6 +355,7 @@ fn the_child_sees_only_allowlisted_environment() {
             "PHANTOM_FRACTAL_DATA",
             "PHANTOM_NU",
             "PHANTOM_EXPECTED_HEAD",
+            "PHANTOM_EXPECTED_DIRTY",
             "PHANTOM_FAKE_TOKEN",
             "PHANTOM_X_SECRET",
         ] {
@@ -370,8 +379,9 @@ fn the_child_sees_only_allowlisted_environment() {
         parts[6], "0123456789abcdef0123456789abcdef01234567",
         "PHANTOM_EXPECTED_HEAD reaches the child"
     );
-    assert_eq!(parts[7], "", "a planted PHANTOM_FAKE_TOKEN is cleared");
-    assert_eq!(parts[8], "", "a planted PHANTOM_X_SECRET is cleared");
+    assert_eq!(parts[7], "dirty-fixture", "PHANTOM_EXPECTED_DIRTY reaches the child");
+    assert_eq!(parts[8], "", "a planted PHANTOM_FAKE_TOKEN is cleared");
+    assert_eq!(parts[9], "", "a planted PHANTOM_X_SECRET is cleared");
 }
 
 // ------------------------------------------------------------------ T1
@@ -389,6 +399,7 @@ fn t1_absolute_path_in_json_is_not_opened() {
         "meta": {"index_head": db}})
     .to_string();
     let (bin, _) = phantom_stub(&raw, 0);
+    warm(&bin);
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || tx.send(run::run(&bin, &["version"]).map(|r| r.envelope.data)).unwrap());
     let data =
@@ -426,6 +437,7 @@ fn t2_data_array_is_capped_at_256_with_one_spawn() {
     assert_eq!(rows.len(), 257);
     let raw = json!({"schema": 1, "ok": true, "data": rows, "error": null, "meta": {"next": "cursor-2", "truncated": false}});
     let (bin, log) = phantom_stub(&raw.to_string(), 0);
+    warm(&bin);
     let reply = run::run(&bin, &["find", "x"]).unwrap();
     let kept = reply.envelope.data.as_ref().unwrap().as_array().unwrap();
     assert_eq!(kept.len(), 256);
@@ -467,7 +479,8 @@ fn desktop_check_runs_phantom_once_from_a_relative_path_entry() {
     let _g = serial();
     let cwd = temp_dir("check-rel");
     std::fs::create_dir(cwd.join("bin")).unwrap();
-    let (_, log) = stub(&cwd.join("bin"), discover::BINARY, SUCCESS, 0);
+    let (bin, log) = stub(&cwd.join("bin"), discover::BINARY, SUCCESS, 0);
+    warm(&bin);
     let out = lapis_check("bin".as_ref(), &cwd);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
@@ -482,7 +495,8 @@ fn desktop_check_runs_phantom_once_from_a_relative_path_entry() {
 fn desktop_check_reports_a_typed_error_for_a_broken_phantom() {
     let _g = serial();
     let dir = temp_dir("check-broken");
-    stub(&dir, discover::BINARY, "segfault", 139);
+    let (bin, _) = stub(&dir, discover::BINARY, "segfault", 139);
+    warm(&bin);
     let out = lapis_check(dir.as_os_str(), &dir);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
