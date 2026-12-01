@@ -28,6 +28,7 @@ mod overlay;
 mod paging;
 mod pdf_render;
 mod phantom;
+mod plugin_args;
 mod private_file;
 mod rag_gate;
 mod redact;

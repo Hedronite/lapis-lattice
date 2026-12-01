@@ -5,6 +5,7 @@ use clap::{Args, Parser, Subcommand};
 use crate::http::Mode;
 
 pub use crate::edit_args::{GuardArgs, InsertArgs, ReplaceArgs};
+pub use crate::plugin_args::{PluginCheckArgs, PluginCommand, PluginListArgs};
 pub use crate::tome_args::TomeCommand;
 
 const AFTER_HELP: &str = "\
@@ -195,27 +196,6 @@ pub enum TemplateCommand {
         #[arg(value_name = "ID")]
         id: String,
     },
-}
-
-#[derive(Debug, Subcommand)]
-pub enum PluginCommand {
-    /// List the `*.luau` plugins in `<config dir>/lapis/plugins`.
-    List(PluginListArgs),
-    /// Load and run each plugin (or one file inside the plugins directory) under the Lua limits.
-    Check(PluginCheckArgs),
-}
-
-#[derive(Debug, Args)]
-pub struct PluginListArgs {
-    /// Read the limits the host applies, without running anything.
-    #[arg(long)]
-    pub limits: bool,
-}
-
-#[derive(Debug, Args)]
-pub struct PluginCheckArgs {
-    /// One plugin file inside the plugins directory; omitted means all of them.
-    pub path: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
