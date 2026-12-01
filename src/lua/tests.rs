@@ -296,12 +296,25 @@ fn an_explicit_path_must_be_a_luau_file_directly_in_the_directory() {
 
 #[test]
 fn a_plugin_over_the_size_cap_is_refused_from_its_metadata() {
+    assert_eq!(MAX_PLUGIN_BYTES, 1_048_576, "1 MiB, pinned as a literal");
     let dir = temp_dir("huge");
+
+    // Exactly at the cap is still a plugin: pad a valid chunk with a comment.
+    let at_cap = dir.join("at-cap.luau");
+    let mut body = String::from("x = 1\n--");
+    body.push_str(&"y".repeat(1_048_576 - body.len()));
+    std::fs::write(&at_cap, &body).unwrap();
+    assert_eq!(std::fs::metadata(&at_cap).unwrap().len(), 1_048_576);
+    assert!(
+        check_one(&at_cap, Some(&dir), Limits::default()).status.is_ok(),
+        "a plugin of exactly 1 MiB is allowed"
+    );
+
+    // One byte over is refused, from metadata, before any read.
     let path = dir.join("huge.luau");
     let file = std::fs::File::create(&path).unwrap();
-    file.set_len(MAX_PLUGIN_BYTES + 1).unwrap();
-    let report = check_one(&path, Some(&dir), Limits::default());
-    match report.status {
+    file.set_len(1_048_577).unwrap();
+    match check_one(&path, Some(&dir), Limits::default()).status {
         Status::Error { message } => assert!(message.contains("larger than"), "{message}"),
         Status::Ok => panic!("an oversized plugin must be refused"),
     }
