@@ -134,7 +134,7 @@ fn the_step_budget_stops_a_loop_on_its_own() {
 fn the_wall_budget_stops_a_loop_on_its_own() {
     // Time tight, steps slack, and a little work per step so the step count
     // stays low: only the clock can stop this.
-    let limits = Limits { instructions: 50_000_000, wall_ms: 300, memory_bytes: 256 << 20 };
+    let limits = Limits { instructions: 5_000_000, wall_ms: 200, memory_bytes: 64 << 20 };
     match run_with("wall", "while true do local s = string.rep('x', 4096) end", limits).status {
         Status::Error { message } => assert!(message.contains("time budget"), "{message}"),
         Status::Ok => panic!("the loop ran to the end"),
