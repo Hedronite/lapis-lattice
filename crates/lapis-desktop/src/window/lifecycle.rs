@@ -151,10 +151,9 @@ impl Root {
                 // The rings lay out an ego scene, not a snapshot: the same edits
                 // are applied to that scene, so hidden nodes leave the ring too.
                 Layout::Rings => match graph_data::scene_for(&vault, &seed, 2, false) {
-                    Ok(base) => graph_data::Laid {
-                        scene: crate::edit_scene(&base, &edits),
-                        sim: ForceSim::empty(),
-                    },
+                    Ok(base) => {
+                        graph_data::Laid { scene: crate::edit_scene(&base, &edits), sim: ForceSim::empty() }
+                    }
                     Err(error) => return Err(error),
                 },
                 Layout::Local | Layout::Global => {
