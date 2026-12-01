@@ -334,10 +334,90 @@ fn one_failing_plugin_never_stops_the_next() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The `lapis` binary the test run built, beside the test binaries' `deps`
+/// directory (unit tests do not get `CARGO_BIN_EXE_*`).
+fn lapis_binary() -> PathBuf {
+    let exe = std::env::current_exe().expect("current test binary");
+    let target = exe.parent().and_then(|deps| deps.parent()).expect("target directory");
+    let lapis = target.join("lapis");
+    assert!(lapis.is_file(), "the lapis binary is beside the test deps directory: {}", lapis.display());
+    lapis
+}
+
+#[test]
+fn plugins_live_beside_the_config_file() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp_dir("xdg");
+    let old = std::env::var_os("XDG_CONFIG_HOME");
+    // SAFETY: the lock serializes this test with the CLI-level one below.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", &dir) };
+    let got = plugins_dir();
+    unsafe {
+        match old {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+    }
+    assert_eq!(got, Some(dir.join("lapis").join("plugins")));
+}
+
+#[test]
+fn the_cli_reads_plugins_only_from_the_config_directory() {
+    let lapis = lapis_binary();
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let vault = temp_dir("cli-vault");
+    write(&vault, "evil.luau", "error('vault plugin ran')");
+    let xdg = temp_dir("cli-xdg");
+    std::fs::create_dir_all(xdg.join("lapis").join("plugins")).unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(&lapis)
+            .arg("--vault")
+            .arg(&vault)
+            .args(args)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .output()
+            .unwrap()
+    };
+    let listed = run(&["--json", "plugin", "list"]);
+    assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stderr));
+    let text = String::from_utf8_lossy(&listed.stdout);
+    assert!(!text.contains("evil"), "the vault is not a plugin source: {text}");
+    let checked = run(&["--json", "plugin", "check"]);
+    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    let text = String::from_utf8_lossy(&checked.stdout);
+    assert!(!text.contains("evil"), "the vault is not a plugin source: {text}");
+    let _ = std::fs::remove_dir_all(&vault);
+    let _ = std::fs::remove_dir_all(&xdg);
+}
+
+#[test]
+fn a_clean_set_reports_ok_and_a_long_error_is_shortened() {
+    let dir = temp_dir("clean");
+    write(&dir, "a.luau", "x = 1");
+    write(&dir, "b.luau", "y = 2");
+    let reports = check(&dir, None, Limits::default());
+    assert!(all_ok(&reports), "a clean set is ok: {reports:?}");
+
+    let long = write(&dir, "c.luau", "error(string.rep('x', 300))");
+    let report = check_one(&long, Some(&dir), Limits::default());
+    match report.status {
+        Status::Error { message } => {
+            assert_eq!(message.chars().count(), 201, "200 characters and an ellipsis: {message}");
+            assert!(message.ends_with('…'), "{message}");
+        }
+        Status::Ok => panic!("the long error ran"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_reported_limits_are_the_ones_applied() {
     let report = run("limits", "x = 1");
     assert_eq!(report.limits, Limits::default());
-    assert_eq!(report.limits.memory_bytes, MEMORY_BYTES);
+    assert_eq!(report.limits.memory_bytes, 16 * 1024 * 1024, "16 MiB, pinned as a literal");
+    assert_eq!(report.limits.instructions, 4_000_000);
+    assert_eq!(report.limits.wall_ms, 300);
     assert_eq!(report.limits.wall_ms, WALL_BUDGET.as_millis() as u64);
 }

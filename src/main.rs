@@ -772,7 +772,9 @@ fn plugin_cmd(json: bool, command: PluginCommand) -> Result<()> {
             } else {
                 for r in &reports {
                     match &r.status {
-                        lua::Status::Ok => println!("ok      {}  {}", r.name, r.path),
+                        lua::Status::Ok => {
+                            println!("ok      {}  {}", stale::printable(&r.name), stale::printable(&r.path))
+                        }
                         lua::Status::Error { message } => {
                             println!(
                                 "error   {}  {}: {message}",
