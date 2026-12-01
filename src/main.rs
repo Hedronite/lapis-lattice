@@ -18,6 +18,7 @@ mod error;
 mod hal;
 mod http;
 mod jev;
+mod lua;
 mod mcp;
 #[cfg(feature = "tome")]
 mod mcp_tome;
@@ -27,6 +28,7 @@ mod overlay;
 mod paging;
 mod pdf_render;
 mod phantom;
+mod plugin_args;
 mod private_file;
 mod rag_gate;
 mod redact;
@@ -54,7 +56,7 @@ use serde_json::json;
 use cli::{AnalyticsArgs, ResolveArgs, TreeArgs};
 use cli::{
     AppendArgs, CaptureArgs, Cli, Command, CreateArgs, DailyArgs, InsertArgs, ListArgs, NeighborsArgs,
-    ReadArgs, ReindexArgs, ReplaceArgs, SearchArgs, TaskCommand, TaskListArgs, TaskToggleArgs,
+    PluginCommand, ReadArgs, ReindexArgs, ReplaceArgs, SearchArgs, TaskCommand, TaskListArgs, TaskToggleArgs,
     TemplateCommand, TrashArgs, VaultCommand,
 };
 use envelope::Meta;
@@ -116,6 +118,8 @@ async fn run(cli: Cli) -> Result<()> {
     let json = cli.global.json;
     match cli.command() {
         Command::Init(args) => init_vault_cmd(json, args),
+        // Plugins live beside the config, not in a vault, so these need none.
+        Command::Plugin { command } => plugin_cmd(json, command),
         cmd => {
             let vault = vault::resolve(vault_flag.as_deref(), &cfg)?;
             let lattice_url = lattice_flag
@@ -133,6 +137,7 @@ async fn dispatch(ctx: Ctx, cmd: Command) -> Result<()> {
     match cmd {
         Command::PdfRender(_) => unreachable!("PDF worker is handled before configuration"),
         Command::Init(_) => unreachable!("init is handled before vault resolve"),
+        Command::Plugin { .. } => unreachable!("plugins are handled before vault resolve"),
         Command::Vault { command: VaultCommand::Info } => vault_info(&ctx).await,
         Command::Search(args) => search(&ctx, args).await,
         Command::Read(args) => read(&ctx, args),
@@ -723,6 +728,69 @@ async fn tree_retrieve(ctx: &Ctx, args: TreeArgs) -> Result<()> {
         eprintln!("lapis: tree truncated at {} nodes (--max-nodes)", t.count);
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- plugins
+
+/// `lapis plugin list|check`: the sandboxed Lua plugins in the config dir.
+fn plugin_cmd(json: bool, command: PluginCommand) -> Result<()> {
+    let Some(dir) = lua::plugins_dir() else {
+        return Err(LapisError::Usage(
+            "no config directory: plugins live at <config dir>/lapis/plugins".into(),
+        ));
+    };
+    let limits = lua::Limits::default();
+    match command {
+        PluginCommand::List(args) => {
+            let plugins = lua::found(&dir);
+            if json {
+                let limits = args.limits.then_some(limits);
+                return emit_json(
+                    &json!({ "dir": dir.display().to_string(), "plugins": plugins, "limits": limits }),
+                );
+            }
+            println!("{} plugin(s) in {}", plugins.len(), stale::printable(&dir.display().to_string()));
+            for p in &plugins {
+                println!("  {:<24} {}", stale::printable(&p.name), stale::printable(&p.path));
+            }
+            if args.limits {
+                println!(
+                    "limits: {} MiB, {} steps, {} ms per plugin",
+                    limits.memory_bytes / (1024 * 1024),
+                    limits.instructions,
+                    limits.wall_ms
+                );
+            }
+            Ok(())
+        }
+        PluginCommand::Check(args) => {
+            let only = args.path.as_deref().map(|p| dir.join(p));
+            let reports = lua::check(&dir, only.as_deref(), limits);
+            let ok = lua::all_ok(&reports);
+            if json {
+                emit_json(&json!({ "dir": dir.display().to_string(), "plugins": reports, "ok": ok }))?;
+            } else {
+                for r in &reports {
+                    match &r.status {
+                        lua::Status::Ok => {
+                            println!("ok      {}  {}", stale::printable(&r.name), stale::printable(&r.path))
+                        }
+                        lua::Status::Error { message } => {
+                            println!(
+                                "error   {}  {}: {message}",
+                                stale::printable(&r.name),
+                                stale::printable(&r.path)
+                            )
+                        }
+                    }
+                }
+                if reports.is_empty() {
+                    println!("no plugins in {}", dir.display());
+                }
+            }
+            if ok { Ok(()) } else { std::process::exit(1) }
+        }
+    }
 }
 
 fn init_vault_cmd(json: bool, args: cli::InitArgs) -> Result<()> {

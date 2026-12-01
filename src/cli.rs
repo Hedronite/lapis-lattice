@@ -5,6 +5,7 @@ use clap::{Args, Parser, Subcommand};
 use crate::http::Mode;
 
 pub use crate::edit_args::{GuardArgs, InsertArgs, ReplaceArgs};
+pub use crate::plugin_args::PluginCommand;
 pub use crate::tome_args::TomeCommand;
 
 const AFTER_HELP: &str = "\
@@ -117,6 +118,12 @@ pub enum Command {
     Task {
         #[command(subcommand)]
         command: TaskCommand,
+    },
+
+    /// Sandboxed Lua plugins: list the ones in the config directory, or load and check them.
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCommand,
     },
 
     /// Open or create today's `Daily/YYYY-MM-DD.md` (HAL create-set, doc_type daily-note).
