@@ -60,6 +60,12 @@ pub struct Node {
     pub degree: u32,
     pub dangling: bool,
     pub is_seed: bool,
+    /// Code graph only: the node kind (`file`, `fn`, `struct`, …). `None` on a
+    /// vault note, which keeps the folder colouring.
+    pub kind: Option<String>,
+    /// Code graph only: the source language (`rust`, `go`, …). `None` on a
+    /// vault note.
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -68,6 +74,9 @@ pub struct Edge {
     pub to: usize,
     /// `out` = from → to in the vault; `in` = the neighbor links to us.
     pub dir: String,
+    /// Code graph only: `Some(false)` when the edge store does not assert the
+    /// dependency, which draws the link dashed. `None` on a vault link.
+    pub exact: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -178,7 +187,9 @@ impl Scene {
         let edges = self
             .edges
             .iter()
-            .filter_map(|e| Some(Edge { from: remap[e.from]?, to: remap[e.to]?, dir: e.dir.clone() }))
+            .filter_map(|e| {
+                Some(Edge { from: remap[e.from]?, to: remap[e.to]?, dir: e.dir.clone(), exact: e.exact })
+            })
             .collect();
         Scene { nodes, edges, truncated: self.truncated }
     }
@@ -226,6 +237,8 @@ pub fn build(ego: &Ego) -> Scene {
         degree: 0,
         dangling: false,
         is_seed: true,
+        kind: None,
+        lang: None,
     });
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
     index.insert(ego.path.clone(), 0);
@@ -255,10 +268,12 @@ pub fn build(ego: &Ego) -> Scene {
                 degree: 0,
                 dangling: !r.resolved,
                 is_seed: false,
+                kind: None,
+                lang: None,
             });
             angle_of.insert(id.clone(), a);
         }
-        scene.edges.push(Edge { from: 0, to: index[&id], dir: r.dir.clone() });
+        scene.edges.push(Edge { from: 0, to: index[&id], dir: r.dir.clone(), exact: None });
     }
     // depth-2: cluster around the parent's angle
     let mut per_parent: BTreeMap<String, Vec<&EgoRow>> = BTreeMap::new();
@@ -285,9 +300,11 @@ pub fn build(ego: &Ego) -> Scene {
                     degree: 0,
                     dangling: !r.resolved,
                     is_seed: false,
+                    kind: None,
+                    lang: None,
                 });
             }
-            scene.edges.push(Edge { from: pi, to: index[&id], dir: r.dir.clone() });
+            scene.edges.push(Edge { from: pi, to: index[&id], dir: r.dir.clone(), exact: None });
         }
     }
     scene.recompute_degrees();
@@ -382,6 +399,8 @@ mod tests {
             degree: 0,
             dangling: false,
             is_seed: false,
+            kind: None,
+            lang: None,
         });
         let hide = Filters { show_orphans: false, ..Default::default() };
         assert!(!lonely.filtered(&hide).nodes.iter().any(|n| n.id == "Alone.md"));
