@@ -119,6 +119,12 @@ pub enum Command {
         command: TaskCommand,
     },
 
+    /// Sandboxed Lua plugins: list the ones in the config directory, or load and check them.
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCommand,
+    },
+
     /// Open or create today's `Daily/YYYY-MM-DD.md` (HAL create-set, doc_type daily-note).
     Daily(DailyArgs),
 
@@ -189,6 +195,27 @@ pub enum TemplateCommand {
         #[arg(value_name = "ID")]
         id: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PluginCommand {
+    /// List the `*.luau` plugins in `<config dir>/lapis/plugins`.
+    List(PluginListArgs),
+    /// Load and run each plugin (or one file inside the plugins directory) under the Lua limits.
+    Check(PluginCheckArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct PluginListArgs {
+    /// Read the limits the host applies, without running anything.
+    #[arg(long)]
+    pub limits: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PluginCheckArgs {
+    /// One plugin file inside the plugins directory; omitted means all of them.
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]

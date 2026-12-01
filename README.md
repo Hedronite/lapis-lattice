@@ -180,6 +180,22 @@ Coding agents with a shell should use the skill in `.agents/skills/lapis/` (see 
 { "mcpServers": { "lapis": { "command": "lapis", "args": ["mcp"] } } }
 ```
 
+## Plugins (Lua)
+
+Plugins are Lua (Luau) chunks from the config directory: `<config dir>/lapis/plugins/*.luau`, which is `~/.config/lapis/plugins` unless `XDG_CONFIG_HOME` says otherwise. The vault is never a plugin source, and a symlink that resolves outside that directory is refused.
+
+`lapis plugin list` shows what it found; `lapis plugin list --limits` also prints the limits below. `lapis plugin check` loads and runs every plugin, and `lapis plugin check NAME.luau` one of them, reporting per plugin whether it ran and, if not, one line saying why. Both take `--json`, and `check` exits 1 when any plugin fails.
+
+Each plugin runs in its own Luau state with `sandbox(true)`, so the libraries it sees are read-only. Beyond the sandbox, the host:
+
+- removes `require`, `loadstring`, `getfenv` and `setfenv` before the sandbox freezes the global table, so a plugin cannot read another `.luau` file relative to its own name;
+- loads plugin files as text only, so a bytecode chunk is refused rather than run;
+- caps each state at 16 MiB and stops a chunk at 300 ms or 4,000,000 interrupt steps, including inside `pcall`;
+- drops a state after any memory or time-limit failure instead of reusing it;
+- gives every plugin a fresh state, so a global one plugin writes is invisible to the next.
+
+A plugin can compute and nothing more: no filesystem, process, network, environment, secret or Geode access exists in the state. There is no plugin API yet; the graph table and `graph_view` arrive with the next pack.
+
 ## Using Lapis as a library
 
 Two crates in this repo are libraries an app can link, a phone app included. `lapis-lattice` is the index: open, refresh, search. `lapis-notes` creates a note with the same bytes `lapis create` writes. Neither pulls in `tokio`, `reqwest` or GPUI, neither spawns a process, and CI checks both for `aarch64-apple-ios` and `aarch64-linux-android`.

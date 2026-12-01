@@ -1,0 +1,227 @@
+//! The sandboxed Lua plugin host (L1).
+//!
+//! One Luau state per plugin, and a state is never reused: a chunk that hits a
+//! memory or time limit leaves that state behind. Before `sandbox(true)` the
+//! host removes `require`, `loadstring`, `getfenv` and `setfenv`, because the
+//! Luau sandbox makes the global table read-only but keeps `require` able to
+//! read `.luau` files relative to the chunk name. Plugin files are read as text
+//! and loaded with [`ChunkMode::Text`]: Luau does not verify bytecode, so a
+//! binary chunk is refused rather than run.
+//!
+//! There is no host surface yet. A plugin can compute, and nothing it computes
+//! reaches the filesystem, a process, the network, the environment or a secret.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use mlua::chunk::ChunkMode;
+use mlua::{Lua, VmState};
+use serde::Serialize;
+
+/// Most memory one plugin's state may allocate.
+pub const MEMORY_BYTES: usize = 16 * 1024 * 1024;
+/// Longest a plugin's top-level chunk may run.
+pub const WALL_BUDGET: Duration = Duration::from_millis(300);
+/// Interrupt checks allowed before the chunk is stopped. Luau calls the
+/// interrupt on every function call and loop back-edge, so this bounds work as
+/// well as time.
+pub const INSTRUCTIONS: u64 = 4_000_000;
+
+/// The limits a plugin ran under, reported so a failure can be read in context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Limits {
+    pub memory_bytes: usize,
+    pub instructions: u64,
+    pub wall_ms: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            memory_bytes: MEMORY_BYTES,
+            instructions: INSTRUCTIONS,
+            wall_ms: WALL_BUDGET.as_millis() as u64,
+        }
+    }
+}
+
+impl Limits {
+    fn wall(&self) -> Duration {
+        Duration::from_millis(self.wall_ms)
+    }
+}
+
+/// What became of one plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum Status {
+    /// The chunk ran to the end inside its limits.
+    Ok,
+    /// The plugin was refused or failed; `message` is one short line.
+    Error { message: String },
+}
+
+impl Status {
+    pub fn is_ok(&self) -> bool {
+        matches!(self, Status::Ok)
+    }
+}
+
+/// One plugin as `list` and `check` report it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    /// File stem, which is the plugin's name.
+    pub name: String,
+    pub path: String,
+    pub limits: Limits,
+    #[serde(flatten)]
+    pub status: Status,
+}
+
+/// A plugin file `list` found, before anything is run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Found {
+    pub name: String,
+    pub path: String,
+}
+
+/// Where plugins live: `<config dir>/lapis/plugins`, beside `config.toml`.
+/// Never the vault.
+pub fn plugins_dir() -> Option<PathBuf> {
+    crate::config::config_path().and_then(|p| p.parent().map(|d| d.join("plugins")))
+}
+
+/// Every `*.luau` file directly in `dir`, by name. The directory is not walked
+/// further: a plugin is a file a person put there.
+pub fn discover(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("luau")))
+        .filter(|p| p.is_file())
+        .collect();
+    out.sort();
+    out
+}
+
+/// [`discover`] as reports `list` prints.
+pub fn found(dir: &Path) -> Vec<Found> {
+    discover(dir).into_iter().map(|p| Found { name: name_of(&p), path: p.display().to_string() }).collect()
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// One short line from an error, so a report stays readable.
+fn one_line(error: &mlua::Error) -> String {
+    let text = error.to_string();
+    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
+    let mut out: String = line.chars().take(200).collect();
+    if line.chars().count() > 200 {
+        out.push('…');
+    }
+    out
+}
+
+/// Whether `path` may be loaded at all: a regular file, or a symlink that
+/// resolves to a file inside `dir`. A symlink out of the plugins directory is
+/// refused, so `check` cannot be pointed at any file on the machine.
+fn inside(path: &Path, dir: &Path) -> Result<(), String> {
+    let inside_dir = dir.canonicalize().map_err(|e| format!("plugins directory: {e}"))?;
+    let resolved = path.canonicalize().map_err(|e| format!("cannot resolve the plugin: {e}"))?;
+    if resolved.starts_with(&inside_dir) {
+        Ok(())
+    } else {
+        Err("refused: the link resolves outside the plugins directory".into())
+    }
+}
+
+/// Load and run one plugin under `limits`, in its own state.
+pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
+    let name = name_of(path);
+    let shown = path.display().to_string();
+    let error = |message: String| Report {
+        name: name.clone(),
+        path: shown.clone(),
+        limits,
+        status: Status::Error { message },
+    };
+
+    if let Some(dir) = dir
+        && let Err(message) = inside(path, dir)
+    {
+        return error(message);
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => return error(format!("cannot read the plugin: {e}")),
+    };
+    let source = match std::str::from_utf8(&bytes) {
+        Ok(s) => s.to_owned(),
+        Err(_) => return error("refused: the plugin is not UTF-8 text".into()),
+    };
+
+    let lua = Lua::new();
+    let message = |e: mlua::Error| Status::Error { message: one_line(&e) };
+    if let Err(e) = prepare(&lua) {
+        return Report { name, path: shown, limits, status: message(e) };
+    }
+    if let Err(e) = lua.set_memory_limit(limits.memory_bytes) {
+        return Report { name, path: shown, limits, status: message(e) };
+    }
+    let started = Instant::now();
+    let ticks = Cell::new(0u64);
+    let wall = limits.wall();
+    let budget = limits.instructions;
+    lua.set_interrupt(move |_| {
+        let n = ticks.get() + 1;
+        ticks.set(n);
+        if n > budget || started.elapsed() > wall {
+            return Err(mlua::Error::RuntimeError(
+                "plugin stopped: it passed its time or step budget".into(),
+            ));
+        }
+        Ok(VmState::Continue)
+    });
+
+    let chunk = lua.load(&source).set_name(format!("@{}", path.display())).set_mode(ChunkMode::Text);
+    let status = match chunk.exec() {
+        Ok(()) => Status::Ok,
+        Err(e) => message(e),
+    };
+    // The state is dropped here whatever happened: a state that hit a limit is
+    // never reused.
+    Report { name, path: shown, limits, status }
+}
+
+/// The globals the sandbox keeps but plugins do not need, removed before
+/// `sandbox(true)` freezes the global table.
+fn prepare(lua: &Lua) -> mlua::Result<()> {
+    let globals = lua.globals();
+    for name in ["require", "loadstring", "getfenv", "setfenv"] {
+        globals.set(name, mlua::Value::Nil)?;
+    }
+    lua.sandbox(true)
+}
+
+/// Run every plugin in `dir`, or only `path` (which must sit inside `dir`).
+/// Errors in one plugin never stop the next.
+pub fn check(dir: &Path, only: Option<&Path>, limits: Limits) -> Vec<Report> {
+    match only {
+        Some(path) => vec![check_one(path, Some(dir), limits)],
+        None => discover(dir).into_iter().map(|p| check_one(&p, Some(dir), limits)).collect(),
+    }
+}
+
+/// `true` when every report ran cleanly.
+pub fn all_ok(reports: &[Report]) -> bool {
+    reports.iter().all(|r| r.status.is_ok())
+}
+
+#[cfg(test)]
+mod tests;

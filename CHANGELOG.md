@@ -1,6 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+### Lua plugins (L1)
+
+- `lapis plugin list` and `lapis plugin check [<path>]`, both with `--json`, discover plugins only in `<config dir>/lapis/plugins/*.luau`. The vault is never a plugin source, and a symlink that resolves outside the plugins directory is refused.
+- Each plugin runs in its own Luau state with `sandbox(true)`; `require`, `loadstring`, `getfenv` and `setfenv` are removed before the sandbox freezes the globals, plugin files load as text only (bytecode is refused), and every state carries a 16 MiB memory cap and a 300 ms / 4,000,000-step interrupt. A state that hits a limit is dropped, never reused.
+- The battery in `src/lua/tests.rs` covers I/O, processes, environment, `require`, bytecode, the debug library, cross-plugin globals, endless loops inside `pcall`, memory growth, symlinks out of the directory, and a `.luau` file in the vault.
+
 ### Shared graph crate
 - New `lapis-graph` crate holds `GraphSnapshot`, `GraphNode`, `GraphEdge` and `SNAPSHOT_NODE_CAP`; `lapis-lattice` re-exports them from the same paths, so no caller changes. The crate depends on `serde` alone and is the contract Phantom's `graph` export writes.
 - The types gain optional code fields, omitted when `None`: `lang` and `rank` on a node; `exact`, `confidence`, `reasons` and `weight` on an edge. A Lapis snapshot keeps its exact bytes, pinned by a golden test over the fixture vault.
