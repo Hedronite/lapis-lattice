@@ -276,10 +276,15 @@ fn a_named_pipe_is_refused_before_it_can_hang_the_host() {
 fn an_explicit_path_must_be_a_luau_file_directly_in_the_directory() {
     let dir = temp_dir("explicit");
     let txt = write(&dir, "notes.txt", "not a plugin");
-    match check_one(&txt, &dir, Limits::default()).status {
-        Status::Error { message } => assert!(message.contains(".luau"), "{message}"),
-        Status::Ok => panic!("a .txt file must be refused"),
-    }
+    let wording = |path: &Path| match check_one(path, &dir, Limits::default()).status {
+        Status::Error { message } => message,
+        Status::Ok => panic!("{} was accepted", path.display()),
+    };
+    assert_eq!(
+        wording(&txt),
+        "refused: a plugin is a .luau file",
+        "a wrong extension names the extension a plugin must have"
+    );
     std::fs::create_dir_all(dir.join("nested")).unwrap();
     let nested = write(&dir.join("nested"), "n.luau", "x = 1");
     match check_one(&nested, &dir, Limits::default()).status {

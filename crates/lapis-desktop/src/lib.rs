@@ -551,6 +551,52 @@ mod view_tests {
     }
 
     #[test]
+    fn a_kept_edge_keeps_both_its_endpoints_after_a_node_before_them_is_hidden() {
+        // The hidden node comes first, so every kept edge shifts down by one:
+        // dropping `from` from the remap leaves it pointing at the wrong node
+        // (or past the end), which the id pair catches and a bare index does not.
+        use crate::scene::{Edge, Node, Scene};
+        let node = |id: &str| Node {
+            id: id.into(),
+            label: id.to_uppercase(),
+            depth: 1,
+            x: 0.,
+            y: 0.,
+            degree: 1,
+            dangling: false,
+            is_seed: false,
+            kind: None,
+            lang: None,
+        };
+        let scene = Scene {
+            nodes: vec![node("x"), node("a"), node("b"), node("c")],
+            edges: vec![
+                Edge { from: 1, to: 2, dir: "out".into(), exact: None },
+                Edge { from: 2, to: 3, dir: "out".into(), exact: None },
+            ],
+            truncated: false,
+        };
+        let edits = ViewEdits { hide: ["x".to_string()].into_iter().collect(), ..Default::default() };
+        let out = crate::edit_scene(&scene, &edits);
+        assert_eq!(out.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        let mut pairs: Vec<(String, String)> = out
+            .edges
+            .iter()
+            .map(|e| {
+                assert!(e.from < out.nodes.len(), "from {} is inside {} nodes", e.from, out.nodes.len());
+                assert!(e.to < out.nodes.len(), "to {} is inside {} nodes", e.to, out.nodes.len());
+                (out.nodes[e.from].id.clone(), out.nodes[e.to].id.clone())
+            })
+            .collect();
+        pairs.sort();
+        assert_eq!(
+            pairs,
+            vec![("a".to_string(), "b".to_string()), ("b".to_string(), "c".to_string())],
+            "each kept edge still points at the pair it started with"
+        );
+    }
+
+    #[test]
     fn no_hook_is_the_snapshot_itself() {
         let snap = snapshot();
         let (out, line) = viewed(&snap, None);
