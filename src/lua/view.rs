@@ -50,11 +50,11 @@ pub enum Outcome {
 pub fn graph_view(plugin: &Path, dir: &Path, snap: &GraphSnapshot, limits: Limits) -> Outcome {
     let source = match super::load_source(plugin, dir, "luau") {
         Ok(source) => source,
-        Err(message) => return Outcome::Failed(format!("{}: {message}", name_of(plugin))),
+        Err(message) => return Outcome::Failed(super::plugin_line(&name_of(plugin), &message)),
     };
     let lua = match sandbox_state(limits) {
         Ok(lua) => lua,
-        Err(e) => return Outcome::Failed(format!("{}: {}", name_of(plugin), super::one_line(&e))),
+        Err(e) => return Outcome::Failed(super::plugin_line(&name_of(plugin), &super::one_line(&e))),
     };
     let run = (|| -> mlua::Result<Result<Outcome, String>> {
         lua.load(&source)
@@ -69,7 +69,7 @@ pub fn graph_view(plugin: &Path, dir: &Path, snap: &GraphSnapshot, limits: Limit
                 let returned: Value = f.call(table)?;
                 match read_edits(returned, snap)? {
                     Ok(edits) => Ok(Ok(Outcome::Edits(edits))),
-                    Err(message) => Ok(Err(format!("{}: {message}", name_of(plugin)))),
+                    Err(message) => Ok(Err(super::plugin_line(&name_of(plugin), &message))),
                 }
             }
             _ => Ok(Err(format!("{}: graph_view is {}, not a function", name_of(plugin), type_name(&hook)))),

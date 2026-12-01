@@ -84,7 +84,7 @@ fn require_loadstring_and_the_loader_are_nil() {
 
 #[test]
 fn the_loader_globals_are_absent_not_merely_inert() {
-    for name in ["require", "loadstring", "getfenv", "setfenv"] {
+    for name in ["require", "loadstring", "getfenv", "setfenv", "print"] {
         let body = format!("if {name} ~= nil then error('{name} present') end");
         let report = run(&format!("absent-{name}"), &body);
         assert!(report.status.is_ok(), "{name} must be nil, not something that happens to fail: {report:?}");
@@ -847,4 +847,42 @@ fn a_plugin_with_no_manifest_reports_absent_and_check_passes() {
     assert!(!reports[0].human_line().contains(", manifest"), "{}", reports[0].human_line());
     assert!(reports[0].path.ends_with("plain.luau"), "{}", reports[0].path);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// --------------------------------------------- B7/B8: nothing a plugin prints reaches us
+
+#[test]
+fn a_plugin_cannot_print() {
+    let report = run("print-nil", r#"print("\27]0;PRINTED\7")"#);
+    match &report.status {
+        Status::Error { message } => assert!(message.contains("print"), "{message}"),
+        Status::Ok => panic!("print ran"),
+    }
+    assert!(!has_escape_or_bell(&report.human_line()), "{}", report.human_line());
+}
+
+#[test]
+fn a_refused_plugin_with_escapes_in_its_name_leaves_none_in_its_line() {
+    let snap = snapshot();
+    let dir = temp_dir("view-esc-name");
+    let outside = temp_dir("view-esc-target");
+    let target = write(&outside, "evil.luau", "function graph_view(s) return { hide = { 'a' } } end");
+    let named = "\u{1b}]0;PWNED\u{7}.luau".to_string();
+    std::os::unix::fs::symlink(&target, dir.join(&named)).unwrap();
+    match view::first(&dir, &snap, Limits::default()) {
+        view::Outcome::Failed(line) => {
+            assert!(!has_escape_or_bell(&line), "no ESC or BEL in a refusal line: {line:?}");
+            assert!(line.contains("link resolves outside"), "{line}");
+        }
+        other => panic!("the link must be refused: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn plugin_line_escapes_both_the_name_and_the_message() {
+    let line = plugin_line("\u{1b}]0;PWNED\u{7}", "boom \u{1b}[2J");
+    assert!(!has_escape_or_bell(&line), "{line:?}");
+    assert!(line.contains("PWNED") && line.contains("boom"), "{line}");
 }

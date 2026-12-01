@@ -2,7 +2,8 @@
 //!
 //! One Luau state per plugin, and a state is never reused: a chunk that hits a
 //! memory or time limit leaves that state behind. Before `sandbox(true)` the
-//! host removes `require`, `loadstring`, `getfenv` and `setfenv`, because the
+//! host removes `require`, `loadstring`, `getfenv`, `setfenv` and `print`,
+//! because the
 //! Luau sandbox makes the global table read-only but keeps `require` able to
 //! read `.luau` files relative to the chunk name. Plugin files are read as text
 //! and loaded with [`ChunkMode::Text`]: Luau does not verify bytecode, so a
@@ -155,6 +156,14 @@ fn name_of(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// One line about a plugin, with both the plugin's name and its message
+/// escaped: a refusal names a file that may carry ESC or BEL, and a message may
+/// come from a plugin. Every refusal, every `Outcome::Failed` line and every
+/// stderr line about a plugin is built here.
+pub(crate) fn plugin_line(name: &str, message: &str) -> String {
+    format!("{}: {}", crate::stale::printable(name), crate::stale::printable(message))
+}
+
 /// One short line from an error, so a report stays readable.
 pub(crate) fn one_line(error: &mlua::Error) -> String {
     let text = error.to_string();
@@ -286,7 +295,7 @@ pub(crate) fn sandbox_state(limits: Limits) -> mlua::Result<Lua> {
 /// `sandbox(true)` freezes the global table.
 fn prepare(lua: &Lua) -> mlua::Result<()> {
     let globals = lua.globals();
-    for name in ["require", "loadstring", "getfenv", "setfenv"] {
+    for name in ["require", "loadstring", "getfenv", "setfenv", "print"] {
         globals.set(name, mlua::Value::Nil)?;
     }
     lua.sandbox(true)
