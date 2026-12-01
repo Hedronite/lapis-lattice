@@ -19,6 +19,10 @@ use mlua::chunk::ChunkMode;
 use mlua::{Lua, VmState};
 use serde::Serialize;
 
+pub mod manifest;
+pub mod snapshot;
+pub mod view;
+
 /// Most memory one plugin's state may allocate.
 pub const MEMORY_BYTES: usize = 16 * 1024 * 1024;
 /// Longest a plugin's top-level chunk may run.
@@ -79,6 +83,8 @@ pub struct Report {
     pub name: String,
     pub path: String,
     pub limits: Limits,
+    /// The plugin's manifest, when it ships one.
+    pub manifest: manifest::Validity,
     #[serde(flatten)]
     pub status: Status,
 }
@@ -122,7 +128,7 @@ fn name_of(path: &Path) -> String {
 }
 
 /// One short line from an error, so a report stays readable.
-fn one_line(error: &mlua::Error) -> String {
+pub(crate) fn one_line(error: &mlua::Error) -> String {
     let text = error.to_string();
     let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
     let mut out: String = line.chars().take(200).collect();
@@ -132,13 +138,13 @@ fn one_line(error: &mlua::Error) -> String {
     out
 }
 
-/// Whether `path` may be loaded at all: a regular `.luau` file whose parent is
-/// `dir` itself, or a symlink that resolves to one. A link out of the plugins
-/// directory is refused, so `check` cannot be pointed at any file on the
-/// machine; a directory, a FIFO or any other non-file is refused before it is
-/// read, so a named pipe cannot hang the host; and a file over
+/// Whether `path` may be loaded at all: a regular file with extension `ext`
+/// whose parent is `dir` itself, or a symlink that resolves to one. A link out
+/// of the plugins directory is refused, so `check` cannot be pointed at any
+/// file on the machine; a directory, a FIFO or any other non-file is refused
+/// before it is read, so a named pipe cannot hang the host; and a file over
 /// [`MAX_PLUGIN_BYTES`] is refused from its metadata.
-fn allowed(path: &Path, dir: &Path) -> Result<(), String> {
+pub(crate) fn allowed(path: &Path, dir: &Path, ext: &str) -> Result<(), String> {
     let plugins = dir.canonicalize().map_err(|e| format!("plugins directory: {e}"))?;
     let link = std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false);
     let resolved = path.canonicalize().map_err(|e| format!("cannot resolve the plugin: {e}"))?;
@@ -152,8 +158,12 @@ fn allowed(path: &Path, dir: &Path) -> Result<(), String> {
     if resolved.parent() != Some(plugins.as_path()) {
         return Err("refused: plugins live directly in the plugins directory".into());
     }
-    if resolved.extension().is_none_or(|e| !e.eq_ignore_ascii_case("luau")) {
-        return Err("refused: a plugin is a .luau file".into());
+    if resolved.extension().is_none_or(|e| !e.eq_ignore_ascii_case(ext)) {
+        return Err(if ext == "luau" {
+            "refused: a plugin is a .luau file".into()
+        } else {
+            format!("refused: the file is not a .{ext} file")
+        });
     }
     let meta = std::fs::metadata(&resolved).map_err(|e| format!("cannot stat the plugin: {e}"))?;
     if !meta.is_file() {
@@ -169,35 +179,73 @@ fn allowed(path: &Path, dir: &Path) -> Result<(), String> {
 pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
     let name = name_of(path);
     let shown = path.display().to_string();
+    let manifest = manifest_of(path, dir);
     let error = |message: String| Report {
         name: name.clone(),
         path: shown.clone(),
         limits,
+        manifest: manifest.clone(),
         status: Status::Error { message },
     };
 
     if let Some(dir) = dir
-        && let Err(message) = allowed(path, dir)
+        && let Err(message) = allowed(path, dir, "luau")
     {
         return error(message);
     }
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
-        Err(e) => return error(format!("cannot read the plugin: {e}")),
+        Err(e) => return Report { name, path: shown, limits, manifest, status: Status::Error { message: format!("cannot read the plugin: {e}") } },
     };
     let source = match std::str::from_utf8(&bytes) {
         Ok(s) => s.to_owned(),
-        Err(_) => return error("refused: the plugin is not UTF-8 text".into()),
+        Err(_) => {
+            return Report {
+                name,
+                path: shown,
+                limits,
+                manifest,
+                status: Status::Error { message: "refused: the plugin is not UTF-8 text".into() },
+            };
+        }
     };
 
-    let lua = Lua::new();
     let message = |e: mlua::Error| Status::Error { message: one_line(&e) };
-    if let Err(e) = prepare(&lua) {
-        return Report { name, path: shown, limits, status: message(e) };
+    let lua = match sandbox_state(limits) {
+        Ok(lua) => lua,
+        Err(e) => return Report { name, path: shown, limits, manifest, status: message(e) },
+    };
+
+    let chunk = lua.load(&source).set_name(format!("@{}", path.display())).set_mode(ChunkMode::Text);
+    let status = match chunk.exec() {
+        Ok(()) => Status::Ok,
+        Err(e) => message(e),
+    };
+    // The state is dropped here whatever happened: a state that hit a limit is
+    // never reused.
+    Report { name, path: shown, limits, manifest, status }
+}
+
+/// The manifest beside `path`, validated. `dir` is the plugins directory, so
+/// the same guards apply to a manifest as to a plugin.
+fn manifest_of(path: &Path, dir: Option<&Path>) -> manifest::Validity {
+    let Some(dir) = dir else {
+        return manifest::Validity::Absent;
+    };
+    match manifest::load(path, dir) {
+        Ok(None) => manifest::Validity::Absent,
+        Ok(Some(m)) => manifest::Validity::Valid(m),
+        Err(message) => manifest::Validity::Invalid { message },
     }
-    if let Err(e) = lua.set_memory_limit(limits.memory_bytes) {
-        return Report { name, path: shown, limits, status: message(e) };
-    }
+}
+
+/// A fresh state under `limits`: the loader globals removed, the global table
+/// frozen, the memory cap set and the interrupt armed. The caller keeps the
+/// state for one job and drops it.
+pub(crate) fn sandbox_state(limits: Limits) -> mlua::Result<Lua> {
+    let lua = Lua::new();
+    prepare(&lua)?;
+    lua.set_memory_limit(limits.memory_bytes)?;
     let started = Instant::now();
     let ticks = Cell::new(0u64);
     let wall = limits.wall();
@@ -213,15 +261,7 @@ pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
         }
         Ok(VmState::Continue)
     });
-
-    let chunk = lua.load(&source).set_name(format!("@{}", path.display())).set_mode(ChunkMode::Text);
-    let status = match chunk.exec() {
-        Ok(()) => Status::Ok,
-        Err(e) => message(e),
-    };
-    // The state is dropped here whatever happened: a state that hit a limit is
-    // never reused.
-    Report { name, path: shown, limits, status }
+    Ok(lua)
 }
 
 /// The globals the sandbox keeps but plugins do not need, removed before

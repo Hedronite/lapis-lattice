@@ -395,3 +395,272 @@ fn the_reported_limits_are_the_ones_applied() {
     assert_eq!(report.limits.wall_ms, 300);
     assert_eq!(report.limits.wall_ms, WALL_BUDGET.as_millis() as u64);
 }
+
+// ------------------------------------------------------------ L2: graph table
+
+fn node(id: &str) -> lapis_lattice::GraphNode {
+    lapis_lattice::GraphNode {
+        id: id.into(),
+        path: Some(format!("{id}.md")),
+        title: id.to_uppercase(),
+        domain: None,
+        kind: Some("file".into()),
+        degree: 1,
+        dangling: false,
+        x: None,
+        y: None,
+        lang: None,
+        rank: None,
+    }
+}
+
+fn edge(src: &str, dst: &str) -> lapis_lattice::GraphEdge {
+    lapis_lattice::GraphEdge {
+        src: src.into(),
+        dst: dst.into(),
+        dst_raw: None,
+        resolved: true,
+        exact: None,
+        confidence: None,
+        reasons: None,
+        weight: None,
+    }
+}
+
+fn snapshot() -> lapis_lattice::GraphSnapshot {
+    lapis_lattice::GraphSnapshot {
+        generated_at: "2026-12-01T00:00:00Z".into(),
+        vault: "v".into(),
+        truncated: false,
+        nodes: vec![node("a"), node("b"), node("c")],
+        edges: vec![edge("a", "b"), edge("b", "c")],
+    }
+}
+
+#[test]
+fn the_table_is_read_only_at_both_levels_and_is_a_copy() {
+    let snap = snapshot();
+    let lua = Lua::new();
+    let table = snapshot::table(&lua, &snap).unwrap();
+    lua.globals().set("g", table).unwrap();
+    let attempt = |code: &str| -> String {
+        match lua.load(code).exec() {
+            Ok(()) => "wrote".into(),
+            Err(e) => one_line(&e),
+        }
+    };
+    for code in [
+        "g.vault = 'x'",
+        "g.nodes = {}",
+        "g.nodes[1].title = 'x'",
+        "g.nodes[1].degree = 9",
+        "g.edges[1].dst = 'z'",
+    ] {
+        let said = attempt(code);
+        assert_ne!(said, "wrote", "a write must be refused: {code}");
+    }
+    // The copy carries the snapshot's own values, and the snapshot is untouched.
+    let title: String = lua.load("return g.nodes[1].title").eval().unwrap();
+    assert_eq!(title, "A");
+    assert_eq!(snap, snapshot());
+}
+
+#[test]
+fn graph_view_hides_and_labels_nodes() {
+    let snap = snapshot();
+    let dir = temp_dir("view-hide");
+    write(
+        &dir,
+        "a.luau",
+        "function graph_view(s) return { hide = { 'b' }, labels = { a = 'Alpha' } } end",
+    );
+    match view::first(&dir, &snap, Limits::default()) {
+        view::Outcome::Edits(edits) => {
+            assert_eq!(edits.hide, ["b"].into_iter().map(String::from).collect());
+            assert_eq!(edits.labels.get("a").map(String::as_str), Some("Alpha"));
+        }
+        other => panic!("the hook ran: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unknown_ids_are_dropped_and_labels_are_cleaned() {
+    let snap = snapshot();
+    let dir = temp_dir("view-clean");
+    let label = format!("  alpha\\n\\1 {}", "x".repeat(300));
+    write(
+        &dir,
+        "a.luau",
+        &format!("function graph_view(s) return {{ hide = {{ 'a', 'nope' }}, labels = {{ a = '{label}', nope = 'x' }} }} end"),
+    );
+    match view::first(&dir, &snap, Limits::default()) {
+        view::Outcome::Edits(edits) => {
+            assert_eq!(edits.hide.len(), 1, "the unknown id is dropped: {edits:?}");
+            let got = edits.labels.get("a").expect("a is labelled");
+            assert!(!got.chars().any(char::is_control), "control characters are stripped: {got:?}");
+            assert!(got.starts_with("alpha"), "trimmed: {got:?}");
+            assert_eq!(got.chars().count(), view::MAX_LABEL_CHARS + 1, "cut to the cap and an ellipsis");
+            assert!(!edits.labels.contains_key("nope"), "an unknown label is dropped");
+        }
+        other => panic!("the hook ran: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn every_hook_failure_is_one_line_naming_the_plugin() {
+    let snap = snapshot();
+    let dir = temp_dir("view-fail");
+    let cases = [
+        ("boom", "function graph_view(s) error('kaboom') end", "kaboom"),
+        ("wrong", "function graph_view(s) return 7 end", "not a table"),
+        ("hidetype", "function graph_view(s) return { hide = 3 } end", "hide is"),
+        ("notfn", "graph_view = 5", "not a function"),
+        ("loop", "function graph_view(s) while true do end end", "budget"),
+        ("mem", "function graph_view(s) local t = {} while true do t[#t + 1] = string.rep('x', 4096) end end", "memory"),
+    ];
+    for (name, body, want) in cases {
+        let path = write(&dir, &format!("{name}.luau"), body);
+        // The memory case gets a long clock, so the cap, not the wall, stops it.
+        let limits = if name == "mem" { Limits { wall_ms: 5_000, ..Limits::default() } } else { Limits::default() };
+        let out = view::graph_view(&path, &snap, limits);
+        match out {
+            view::Outcome::Failed(line) => {
+                assert!(line.starts_with(name), "the line names the plugin: {line}");
+                assert_eq!(line.lines().count(), 1, "one line: {line}");
+                assert!(line.to_lowercase().contains(want), "{name}: want {want} in {line}");
+            }
+            other => panic!("{name} must fail: {other:?}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_hook_state_that_hit_a_limit_is_not_reused() {
+    let snap = snapshot();
+    let dir = temp_dir("view-fresh");
+    write(&dir, "a.luau", "leaked = true\nfunction graph_view(s) while true do end end");
+    assert!(matches!(
+        view::graph_view(&dir.join("a.luau"), &snap, Limits::default()),
+        view::Outcome::Failed(_)
+    ));
+    // A second call is a new state: the global the first one set is gone.
+    write(&dir, "b.luau", "function graph_view(s) return { hide = { leaked and 'a' or 'c' } } end");
+    match view::graph_view(&dir.join("b.luau"), &snap, Limits::default()) {
+        view::Outcome::Edits(edits) => {
+            assert!(edits.hide.contains("c"), "the new state is fresh: {edits:?}");
+        }
+        other => panic!("the second hook ran: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn with_no_definition_the_outcome_is_no_hook() {
+    let snap = snapshot();
+    let dir = temp_dir("view-none");
+    write(&dir, "a.luau", "x = 1");
+    write(&dir, "b.luau", "y = 2");
+    assert_eq!(view::first(&dir, &snap, Limits::default()), view::Outcome::NoHook);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_first_plugin_in_sorted_order_owns_the_view() {
+    let snap = snapshot();
+    let dir = temp_dir("view-order");
+    write(&dir, "b.luau", "function graph_view(s) return { hide = { 'b' } } end");
+    write(&dir, "a.luau", "function graph_view(s) return { hide = { 'a' } } end");
+    match view::first(&dir, &snap, Limits::default()) {
+        view::Outcome::Edits(edits) => assert!(edits.hide.contains("a"), "a.luau wins: {edits:?}"),
+        other => panic!("the hook ran: {other:?}"),
+    }
+    // A failing first plugin does not hand the view to the second.
+    let dir = temp_dir("view-order-fail");
+    write(&dir, "a.luau", "function graph_view(s) error('no') end");
+    write(&dir, "b.luau", "function graph_view(s) return { hide = { 'b' } } end");
+    assert!(matches!(view::first(&dir, &snap, Limits::default()), view::Outcome::Failed(_)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// -------------------------------------------------------------- L2: manifest
+
+fn manifest_json(body: &str) -> String {
+    format!(r#"{{"name":"demo","version":"0.1.0","app":"lapis","commands":[{body}]}}"#)
+}
+
+#[test]
+fn a_valid_manifest_is_reported() {
+    let dir = temp_dir("manifest-ok");
+    let path = write(&dir, "demo.luau", "x = 1");
+    write(
+        &dir,
+        "demo.manifest.json",
+        &manifest_json(r#"{"name":"run","argv":["lapis","plugin","list"],"surface":"pane"}"#),
+    );
+    let report = check_one(&path, Some(&dir), Limits::default());
+    match report.manifest {
+        manifest::Validity::Valid(m) => {
+            assert_eq!(m.name, "demo");
+            assert_eq!(m.app, manifest::App::Lapis);
+            assert_eq!(m.commands[0].surface, manifest::Surface::Pane);
+        }
+        other => panic!("the manifest is valid: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_manifest_with_an_unknown_field_app_or_argv_shape_is_refused() {
+    let dir = temp_dir("manifest-bad");
+    let path = write(&dir, "demo.luau", "x = 1");
+    let bad_argv = manifest_json(r#"{"name":"run","argv":"lapis","surface":"pane"}"#);
+    let bad = [
+        (r#"{"name":"d","version":"1","app":"lapis","commands":[],"extra":1}"#.to_string(), "unknown field"),
+        (r#"{"name":"d","version":"1","app":"notanapp","commands":[]}"#.to_string(), "notanapp"),
+        (bad_argv, "expected a sequence"),
+    ];
+    for (body, want) in &bad {
+        write(&dir, "demo.manifest.json", body);
+        match check_one(&path, Some(&dir), Limits::default()).manifest {
+            manifest::Validity::Invalid { message } => {
+                assert!(message.contains(want), "want {want} in {message}")
+            }
+            other => panic!("{body} must be refused: {other:?}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_manifest_is_never_executed() {
+    let dir = temp_dir("manifest-marker");
+    let marker = dir.join("marker");
+    let script = dir.join("writer.sh");
+    std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    let path = write(&dir, "demo.luau", "x = 1");
+    write(
+        &dir,
+        "demo.manifest.json",
+        &manifest_json(&format!(
+            r#"{{"name":"run","argv":["/bin/sh","{}"],"surface":"action"}}"#,
+            script.display()
+        )),
+    );
+    let report = check_one(&path, Some(&dir), Limits::default());
+    assert!(matches!(report.manifest, manifest::Validity::Valid(_)), "{:?}", report.manifest);
+    assert!(!marker.exists(), "a manifest's argv is data, never a spawn");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_committed_schema_is_the_generated_one() {
+    if std::env::var("WRITE_SCHEMA").is_ok() {
+        std::fs::write(manifest::SCHEMA_PATH, manifest::schema()).unwrap();
+        return;
+    }
+    let committed = std::fs::read_to_string(manifest::SCHEMA_PATH).expect("schema/plugin-manifest.schema.json");
+    assert_eq!(committed, manifest::schema(), "regenerate with WRITE_SCHEMA=1");
+}
