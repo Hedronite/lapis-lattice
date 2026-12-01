@@ -322,8 +322,7 @@ pub fn paint(
         if (q[0] - p[0]).hypot(q[1] - p[1]) < MIN_STROKE_PX {
             continue;
         }
-        let unresolved = scene.nodes[e.from].dangling || scene.nodes[e.to].dangling;
-        let dashed = crate::graph_style::edge_stroke(e.exact, unresolved).is_dashed();
+        let dashed = crate::graph_style::edge_dashed(scene, e);
         out.push(Prim::Stroke {
             x0: p[0],
             y0: p[1],

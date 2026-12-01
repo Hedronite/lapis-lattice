@@ -703,12 +703,7 @@ mod tests {
             .edges
             .iter()
             .map(|e| {
-                let unresolved = scene.nodes[e.from].dangling || scene.nodes[e.to].dangling;
-                let stroke = if crate::graph_style::edge_stroke(e.exact, unresolved).is_dashed() {
-                    "dashed"
-                } else {
-                    "solid"
-                };
+                let stroke = if crate::graph_style::edge_dashed(scene, e) { "dashed" } else { "solid" };
                 serde_json::json!({ "from": e.from, "to": e.to, "dir": e.dir, "stroke": stroke })
             })
             .collect();
@@ -777,6 +772,21 @@ mod tests {
         }
     }
 
+    /// Every `Scene` a layout path publishes, so a stripped publish cannot slip
+    /// through: the window makes the newest one the scene it draws while the
+    /// graph unfolds.
+    fn published_scenes(publishes: &mut Vec<Unfold>) -> Vec<Scene> {
+        let scenes: Vec<Scene> = publishes
+            .iter()
+            .filter_map(|u| match u {
+                Unfold::Scene(scene) => Some(scene.clone()),
+                Unfold::Positions(_) => None,
+            })
+            .collect();
+        assert!(!scenes.is_empty(), "the path published no scene");
+        scenes
+    }
+
     #[test]
     fn every_layout_path_carries_kind_lang_and_exact() {
         let snap = code_fixture();
@@ -784,18 +794,59 @@ mod tests {
 
         assert_fields_carried(&snap, &layout(&snap, seed, 3), "layout");
 
-        let mut published = 0usize;
-        let streamed = lay_out_streaming(&snap, seed, 3, &mut |_| published += 1);
-        assert!(published > 0, "the streaming path publishes what it lays out");
-        assert_fields_carried(&snap, &streamed.scene, "streaming");
+        let mut streamed = Vec::new();
+        let laid = lay_out_streaming(&snap, seed, 3, &mut |u| streamed.push(u));
+        for scene in published_scenes(&mut streamed) {
+            assert_fields_carried(&snap, &scene, "streaming publish");
+        }
+        assert_fields_carried(&snap, &laid.scene, "streaming");
 
         let memory = crate::graph_memory::Remembered::new(
             snap.nodes.iter().enumerate().map(|(i, n)| (n.id.clone(), [i as f32, 0.0])).collect(),
             std::collections::BTreeMap::new(),
         );
         assert!(memory.fits(snap.nodes.iter().map(|n| n.id.as_str())), "the memory covers the fixture");
-        let remembered = lay_out_remembered(&snap, seed, 3, Some(&memory), &mut |_| {});
-        assert_fields_carried(&snap, &remembered.scene, "remembered");
+        let mut warmed = Vec::new();
+        let laid = lay_out_remembered(&snap, seed, 3, Some(&memory), &mut |u| warmed.push(u));
+        for scene in published_scenes(&mut warmed) {
+            assert_fields_carried(&snap, &scene, "remembered publish");
+        }
+        assert_fields_carried(&snap, &laid.scene, "remembered");
+    }
+
+    #[test]
+    fn filtering_keeps_the_code_fields() {
+        let snap = code_fixture();
+        let scene = layout(&snap, "src/main.rs", 3);
+
+        for (name, filters, keeps_all) in [
+            ("default", crate::scene::Filters::default(), true),
+            ("resolved only", crate::scene::Filters { show_dangling: false, ..Default::default() }, false),
+            ("query", crate::scene::Filters { query: "src".into(), ..Default::default() }, false),
+        ] {
+            let kept = scene.filtered(&filters);
+            if keeps_all {
+                assert_eq!(kept.nodes.len(), scene.nodes.len(), "{name}: nothing is hidden");
+                assert_eq!(kept.edges.len(), scene.edges.len(), "{name}: no edge is dropped");
+            } else {
+                assert!(!kept.nodes.is_empty(), "{name}: something survives to check");
+            }
+            for node in &kept.nodes {
+                let source =
+                    snap.nodes.iter().find(|s| s.id == node.id).expect("kept node is from the fixture");
+                assert_eq!(node.kind, source.kind, "{name}: kind dropped on {}", node.id);
+                assert_eq!(node.lang, source.lang, "{name}: lang dropped on {}", node.id);
+            }
+            for edge in &kept.edges {
+                let (from, to) = (kept.nodes[edge.from].id.as_str(), kept.nodes[edge.to].id.as_str());
+                let source = snap
+                    .edges
+                    .iter()
+                    .find(|s| s.src == from && s.dst == to)
+                    .expect("kept edge is from the fixture");
+                assert_eq!(edge.exact, source.exact, "{name}: exact dropped on {from} -> {to}");
+            }
+        }
     }
 
     #[test]
