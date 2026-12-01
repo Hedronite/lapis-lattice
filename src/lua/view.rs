@@ -72,13 +72,16 @@ pub fn graph_view(plugin: &Path, dir: &Path, snap: &GraphSnapshot, limits: Limit
                     Err(message) => Ok(Err(super::plugin_line(&name_of(plugin), &message))),
                 }
             }
-            _ => Ok(Err(format!("{}: graph_view is {}, not a function", name_of(plugin), type_name(&hook)))),
+            _ => Ok(Err(super::plugin_line(
+                &name_of(plugin),
+                &format!("graph_view is {}, not a function", type_name(&hook)),
+            ))),
         }
     })();
     match run {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(message)) => Outcome::Failed(message),
-        Err(e) => Outcome::Failed(format!("{}: {}", name_of(plugin), super::one_line(&e))),
+        Err(e) => Outcome::Failed(super::plugin_line(&name_of(plugin), &super::one_line(&e))),
     }
 }
 

@@ -886,3 +886,33 @@ fn plugin_line_escapes_both_the_name_and_the_message() {
     assert!(!has_escape_or_bell(&line), "{line:?}");
     assert!(line.contains("PWNED") && line.contains("boom"), "{line}");
 }
+
+#[test]
+fn an_allowed_hook_whose_name_and_error_carry_escapes_is_reported_as_text() {
+    // The runtime-error arm is the common hook failure: a plugin can put ESC and
+    // BEL in its own error, and its file name can carry them too.
+    let snap = snapshot();
+    let dir = temp_dir("view-esc-hook");
+    let name = "\u{1b}]0;NAME\u{7}.luau";
+    let path = dir.join(name);
+    std::fs::write(&path, "function graph_view(s) error(\"\\27]0;ERR\\7\") end").unwrap();
+    match view::first(&dir, &snap, Limits::default()) {
+        view::Outcome::Failed(line) => {
+            assert!(!has_escape_or_bell(&line), "no ESC or BEL in a failure line: {line:?}");
+            assert!(line.contains("ERR"), "the error text is shown, escaped: {line}");
+        }
+        other => panic!("the hook must fail: {other:?}"),
+    }
+    // The not-a-function arm takes the same road.
+    let dir2 = temp_dir("view-esc-notfn");
+    std::fs::write(dir2.join("\u{1b}[2Jnotfn.luau"), "graph_view = 7").unwrap();
+    match view::first(&dir2, &snap, Limits::default()) {
+        view::Outcome::Failed(line) => {
+            assert!(!has_escape_or_bell(&line), "no ESC or BEL: {line:?}");
+            assert!(line.contains("not a function"), "{line}");
+        }
+        other => panic!("a non-function hook must fail: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
