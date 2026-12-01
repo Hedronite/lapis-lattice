@@ -23,9 +23,13 @@ fn write(dir: &Path, name: &str, body: &str) -> PathBuf {
 
 /// Run one chunk written into a fresh plugins directory.
 fn run(name: &str, body: &str) -> Report {
+    run_with(name, body, Limits::default())
+}
+
+fn run_with(name: &str, body: &str, limits: Limits) -> Report {
     let dir = temp_dir(name);
     let path = write(&dir, "p.luau", body);
-    let report = check_one(&path, Some(&dir), Limits::default());
+    let report = check_one(&path, Some(&dir), limits);
     let _ = std::fs::remove_dir_all(&dir);
     report
 }
@@ -112,17 +116,26 @@ fn an_endless_loop_stops_at_the_interrupt() {
 
 #[test]
 fn pcall_cannot_swallow_the_interrupt() {
-    failed("pcall-loop", "pcall(function() while true do end end)");
-    failed("pcall-nested", "local function f() pcall(f) end pcall(f)");
+    // The interrupt error is an ordinary Lua error, so one `pcall` catches it;
+    // a chunk that keeps working after the catch is still stopped.
+    failed("pcall-loop", "while true do pcall(function() while true do end end) end");
+    failed("pcall-nested", "local function f() pcall(f) end while true do pcall(f) end");
 }
 
 #[test]
 fn table_growth_stops_at_the_memory_cap() {
-    let message = failed("memory", "local t = {} while true do t[#t + 1] = string.rep('x', 1024) end");
-    assert!(
-        message.to_lowercase().contains("memory") || message.to_lowercase().contains("not enough"),
-        "stopped by the memory cap: {message}"
-    );
+    // A budget wide enough that memory, not time, is what stops it: this test
+    // is about the allocator cap.
+    let roomy = Limits { wall_ms: 10_000, ..Limits::default() };
+    let report =
+        run_with("memory", "local t = {} while true do t[#t + 1] = string.rep('x', 4096) end", roomy);
+    match report.status {
+        Status::Error { message } => assert!(
+            message.to_lowercase().contains("memory") || message.to_lowercase().contains("not enough"),
+            "stopped by the memory cap, and the report says so: {message}"
+        ),
+        Status::Ok => panic!("memory growth ran to the end"),
+    }
 }
 
 #[cfg(unix)]
