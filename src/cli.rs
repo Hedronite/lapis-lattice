@@ -5,7 +5,7 @@ use clap::{Args, Parser, Subcommand};
 use crate::http::Mode;
 
 pub use crate::edit_args::{GuardArgs, InsertArgs, ReplaceArgs};
-pub use crate::plugin_args::{PluginCheckArgs, PluginCommand, PluginListArgs};
+pub use crate::plugin_args::PluginCommand;
 pub use crate::tome_args::TomeCommand;
 
 const AFTER_HELP: &str = "\
