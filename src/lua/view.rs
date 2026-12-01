@@ -43,14 +43,14 @@ pub enum Outcome {
 }
 
 /// Run `plugin`'s `graph_view` against `snap`, in its own state, under
-/// `limits`. The state is dropped whatever the outcome.
-pub fn graph_view(plugin: &Path, snap: &GraphSnapshot, limits: Limits) -> Outcome {
-    let source = match std::fs::read(plugin) {
-        Ok(bytes) => match String::from_utf8(bytes) {
-            Ok(text) => text,
-            Err(_) => return Outcome::Failed(format!("{}: refused, not UTF-8 text", name_of(plugin))),
-        },
-        Err(e) => return Outcome::Failed(format!("{}: cannot read: {e}", name_of(plugin))),
+/// `limits`. The file is read through the guarded loader, so a plugin outside
+/// the directory, a link that resolves out of it, a non-`.luau` name or a file
+/// over the cap is refused here exactly as `check` refuses it, and is never
+/// run. The state is dropped whatever the outcome.
+pub fn graph_view(plugin: &Path, dir: &Path, snap: &GraphSnapshot, limits: Limits) -> Outcome {
+    let source = match super::load_source(plugin, dir, "luau") {
+        Ok(source) => source,
+        Err(message) => return Outcome::Failed(format!("{}: {message}", name_of(plugin))),
     };
     let lua = match sandbox_state(limits) {
         Ok(lua) => lua,
@@ -83,15 +83,38 @@ pub fn graph_view(plugin: &Path, snap: &GraphSnapshot, limits: Limits) -> Outcom
 }
 
 /// The first plugin in `dir`, sorted by file name, that defines `graph_view`.
+///
+/// A file the guards refuse is skipped, never run, and never owns the view: the
+/// view goes to the first allowed plugin after it. Its refusal is reported — as
+/// the outcome when nothing else defines the hook, and on stderr when something
+/// does — so a refused file cannot silently change the graph or vanish.
 pub fn first(dir: &Path, snap: &GraphSnapshot, limits: Limits) -> Outcome {
     let plugins: Vec<PathBuf> = discover(dir);
+    let mut refused: Option<String> = None;
     for plugin in plugins {
-        match graph_view(&plugin, snap, limits) {
+        match graph_view(&plugin, dir, snap, limits) {
             Outcome::NoHook => continue,
-            decided => return decided,
+            Outcome::Edits(edits) => {
+                if let Some(line) = refused.take() {
+                    eprintln!("lapis plugins: {line}");
+                }
+                return Outcome::Edits(edits);
+            }
+            Outcome::Failed(line) => {
+                if super::allowed(&plugin, dir, "luau").is_err() {
+                    // Refused by the loader: report it and let an allowed plugin own the view.
+                    eprintln!("lapis plugins: {line}");
+                    refused.get_or_insert(line);
+                    continue;
+                }
+                return Outcome::Failed(line);
+            }
         }
     }
-    Outcome::NoHook
+    match refused {
+        Some(line) => Outcome::Failed(line),
+        None => Outcome::NoHook,
+    }
 }
 
 /// Validate what the hook returned. Unknown ids are dropped, labels are

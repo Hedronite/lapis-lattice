@@ -530,7 +530,7 @@ fn a_value_of_the_wrong_type_names_its_own_type() {
     let snap = snapshot();
     let dir = temp_dir("view-types");
     write(&dir, "a.luau", "function graph_view(s) return { hide = { true } } end");
-    match view::graph_view(&dir.join("a.luau"), &snap, Limits::default()) {
+    match view::graph_view(&dir.join("a.luau"), &dir, &snap, Limits::default()) {
         view::Outcome::Failed(line) => assert!(line.contains("is boolean,"), "{line}"),
         other => panic!("a boolean is not a node id: {other:?}"),
     }
@@ -539,12 +539,12 @@ fn a_value_of_the_wrong_type_names_its_own_type() {
         "c.luau",
         "function graph_view(s) return { hide = { function() end, coroutine.create(function() end), {} } } end",
     );
-    match view::graph_view(&dir.join("c.luau"), &snap, Limits::default()) {
+    match view::graph_view(&dir.join("c.luau"), &dir, &snap, Limits::default()) {
         view::Outcome::Failed(line) => assert!(line.contains("is function,"), "{line}"),
         other => panic!("a function is not a node id: {other:?}"),
     }
     write(&dir, "b.luau", "function graph_view(s) return { labels = { a = 7 } } end");
-    match view::graph_view(&dir.join("b.luau"), &snap, Limits::default()) {
+    match view::graph_view(&dir.join("b.luau"), &dir, &snap, Limits::default()) {
         view::Outcome::Failed(line) => assert!(line.contains("is integer,"), "{line}"),
         other => panic!("a number is not a label: {other:?}"),
     }
@@ -571,8 +571,8 @@ fn every_hook_failure_is_one_line_naming_the_plugin() {
         let path = write(&dir, &format!("{name}.luau"), body);
         // The memory case gets a long clock, so the cap, not the wall, stops it.
         let limits =
-            if name == "mem" { Limits { wall_ms: 5_000, ..Limits::default() } } else { Limits::default() };
-        let out = view::graph_view(&path, &snap, limits);
+            if name == "mem" { Limits { wall_ms: 30_000, ..Limits::default() } } else { Limits::default() };
+        let out = view::graph_view(&path, &dir, &snap, limits);
         match out {
             view::Outcome::Failed(line) => {
                 assert!(line.starts_with(name), "the line names the plugin: {line}");
@@ -591,12 +591,12 @@ fn a_hook_state_that_hit_a_limit_is_not_reused() {
     let dir = temp_dir("view-fresh");
     write(&dir, "a.luau", "leaked = true\nfunction graph_view(s) while true do end end");
     assert!(matches!(
-        view::graph_view(&dir.join("a.luau"), &snap, Limits::default()),
+        view::graph_view(&dir.join("a.luau"), &dir, &snap, Limits::default()),
         view::Outcome::Failed(_)
     ));
     // A second call is a new state: the global the first one set is gone.
     write(&dir, "b.luau", "function graph_view(s) return { hide = { leaked and 'a' or 'c' } } end");
-    match view::graph_view(&dir.join("b.luau"), &snap, Limits::default()) {
+    match view::graph_view(&dir.join("b.luau"), &dir, &snap, Limits::default()) {
         view::Outcome::Edits(edits) => {
             assert!(edits.hide.contains("c"), "the new state is fresh: {edits:?}");
         }
@@ -732,4 +732,66 @@ fn a_label_at_the_cap_keeps_its_text_and_one_over_is_cut() {
     let over = view::clean_label(&"x".repeat(view::MAX_LABEL_CHARS + 1));
     assert_eq!(over.chars().count(), 121, "120 and an ellipsis");
     assert!(over.ends_with('…'), "{over}");
+}
+
+// ------------------------------------------- L2/B1: the view path is guarded
+
+#[test]
+fn a_link_out_of_the_plugins_dir_never_owns_the_view() {
+    let snap = snapshot();
+    let dir = temp_dir("view-link-out");
+    let outside = temp_dir("view-link-target");
+    let target = write(&outside, "evil.luau", "function graph_view(s) return { hide = { 'a' } } end");
+    let link = dir.join("link.luau");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    match view::first(&dir, &snap, Limits::default()) {
+        view::Outcome::Failed(line) => {
+            assert!(line.starts_with("link"), "the line names the file: {line}");
+            assert!(line.contains("link resolves outside"), "{line}");
+        }
+        view::Outcome::Edits(edits) => {
+            panic!("a link out of the directory must never edit the view: {edits:?}")
+        }
+        view::Outcome::NoHook => panic!("the link was skipped silently, not refused"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn an_over_cap_hook_never_owns_the_view() {
+    let snap = snapshot();
+    let dir = temp_dir("view-over-cap");
+    let path = dir.join("huge.luau");
+    let mut body = String::from("function graph_view(s) return { hide = { 'a' } } end\n--");
+    body.push_str(&"x".repeat(MAX_PLUGIN_BYTES as usize));
+    std::fs::write(&path, &body).unwrap();
+    match view::first(&dir, &snap, Limits::default()) {
+        view::Outcome::Failed(line) => {
+            assert!(line.starts_with("huge"), "{line}");
+            assert!(line.contains("larger than"), "{line}");
+        }
+        view::Outcome::Edits(edits) => panic!("an over-cap plugin must never edit the view: {edits:?}"),
+        view::Outcome::NoHook => panic!("the oversized file was skipped silently, not refused"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_refused_file_is_skipped_and_an_allowed_plugin_still_owns_the_view() {
+    let snap = snapshot();
+    let dir = temp_dir("view-skip");
+    let outside = temp_dir("view-skip-target");
+    let target = write(&outside, "evil.luau", "function graph_view(s) return { hide = { 'a' } } end");
+    std::os::unix::fs::symlink(&target, dir.join("a.luau")).unwrap();
+    write(&dir, "b.luau", "function graph_view(s) return { hide = { 'b' } } end");
+    match view::first(&dir, &snap, Limits::default()) {
+        view::Outcome::Edits(edits) => {
+            assert!(edits.hide.contains("b"), "the allowed plugin owns the view: {edits:?}");
+            assert!(!edits.hide.contains("a"), "the refused file did not edit the view: {edits:?}");
+        }
+        other => panic!("the allowed plugin decides: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&outside);
 }

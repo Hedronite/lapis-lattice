@@ -82,11 +82,8 @@ pub fn load(plugin: &Path, dir: &Path) -> Result<Option<Manifest>, String> {
     if !path.exists() && std::fs::symlink_metadata(&path).is_err() {
         return Ok(None);
     }
-    super::allowed(&path, dir, "json")?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read the manifest: {e}"))?;
-    let text =
-        std::str::from_utf8(&bytes).map_err(|_| "refused: the manifest is not UTF-8 text".to_string())?;
-    serde_json::from_str::<Manifest>(text).map(Some).map_err(|e| format!("invalid manifest: {e}"))
+    let text = super::load_source(&path, dir, "json")?;
+    serde_json::from_str::<Manifest>(&text).map(Some).map_err(|e| format!("invalid manifest: {e}"))
 }
 
 /// The manifest schema, as the committed file carries it. Test-only: the

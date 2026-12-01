@@ -216,6 +216,7 @@ end
 - Unknown ids are dropped. A wrong type anywhere is an error.
 - The hook runs under the same limits as a plugin's own chunk, in a fresh state per call; the state is dropped afterwards.
 - One plugin owns the view: the first by file name that defines `graph_view`. Plugins are not composed, and a failing first hook does not hand the view to the next.
+- A file the loader refuses — outside the plugins directory, a link that resolves out of it, the wrong extension, or over the 1 MiB cap — is never run and never owns the view. It is skipped, the refusal is reported with the same line `lapis plugin check` prints, and the first allowed plugin that defines `graph_view` decides. Every file a hook runs from is read through the same guarded loader that `plugin check` uses.
 - On any failure (an error, a wrong type, a timeout, the memory cap) the graph is drawn unfiltered and one line names the plugin and the error. With no plugin defining the hook, the desktop draws exactly what it draws today.
 
 ### The manifest

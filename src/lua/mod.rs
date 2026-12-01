@@ -175,6 +175,16 @@ pub(crate) fn allowed(path: &Path, dir: &Path, ext: &str) -> Result<(), String> 
     Ok(())
 }
 
+/// The one way a file in the plugins directory is read: the guards of
+/// [`allowed`] first, then its bytes as UTF-8 text. Nothing reads a plugin file
+/// without going through here, so no caller can run, or even see, a file the
+/// guards refuse.
+pub(crate) fn load_source(path: &Path, dir: &Path, ext: &str) -> Result<String, String> {
+    allowed(path, dir, ext)?;
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read the plugin: {e}"))?;
+    String::from_utf8(bytes).map_err(|_| "refused: the plugin is not UTF-8 text".to_string())
+}
+
 /// Load and run one plugin under `limits`, in its own state.
 pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
     let name = name_of(path);
