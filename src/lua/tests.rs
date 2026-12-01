@@ -83,13 +83,48 @@ fn require_loadstring_and_the_loader_are_nil() {
 }
 
 #[test]
-fn bytecode_is_refused_rather_than_run() {
+fn the_loader_globals_are_absent_not_merely_inert() {
+    for name in ["require", "loadstring", "getfenv", "setfenv"] {
+        let body = format!("if {name} ~= nil then error('{name} present') end");
+        let report = run(&format!("absent-{name}"), &body);
+        assert!(report.status.is_ok(), "{name} must be nil, not something that happens to fail: {report:?}");
+    }
+}
+
+#[test]
+fn require_cannot_load_a_sibling_file_from_disk() {
+    let dir = temp_dir("require-evil");
+    write(&dir, "evil.luau", "return 'loaded-from-disk'");
+    // If `require` still existed, this returns the sibling file's value from
+    // disk. With it gone, `pcall` catches the call of a nil value and the
+    // marker never arrives.
+    let probe = write(
+        &dir,
+        "probe.luau",
+        "local ok, got = pcall(require, './evil')\nif ok and got == 'loaded-from-disk' then error('read a file from disk') end",
+    );
+    let report = check_one(&probe, Some(&dir), Limits::default());
+    assert!(report.status.is_ok(), "a plugin must not read a sibling .luau: {report:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_luau_bytecode_is_refused_rather_than_run() {
+    // Real Luau bytecode, not a Lua 5.1 header: Luau would run this if the
+    // chunk were loaded in its default mode.
+    let bytes =
+        mlua::chunk::Compiler::new().set_optimization_level(1).compile("error('bytecode ran')").unwrap();
+    assert!(
+        std::str::from_utf8(&bytes).is_ok(),
+        "the fixture is valid UTF-8, so only text mode can refuse it"
+    );
     let dir = temp_dir("bytecode");
     let path = dir.join("b.luau");
-    // A Lua bytecode header: text mode must refuse it.
-    std::fs::write(&path, b"\x1bLua\x51\x00\x01\x04\x08\x00\x00\x00").unwrap();
-    let report = check_one(&path, Some(&dir), Limits::default());
-    assert!(!report.status.is_ok(), "bytecode must not run: {report:?}");
+    std::fs::write(&path, &bytes).unwrap();
+    match check_one(&path, Some(&dir), Limits::default()).status {
+        Status::Error { message } => assert!(message.contains("binary chunk"), "refused as text: {message}"),
+        Status::Ok => panic!("bytecode ran: text mode is not enforced"),
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -186,6 +221,57 @@ fn listing_takes_only_luau_files_in_that_directory() {
     write(&dir.join("nested"), "b.luau", "x = 1");
     let names: Vec<String> = found(&dir).into_iter().map(|f| f.name).collect();
     assert_eq!(names, ["a"], "only *.luau files in the directory itself");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_refused_before_it_can_hang_the_host() {
+    let dir = temp_dir("fifo");
+    let fifo = dir.join("fifo.luau");
+    let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success());
+    let report = check_one(&fifo, Some(&dir), Limits::default());
+    match report.status {
+        Status::Error { message } => assert!(message.contains("not a regular file"), "{message}"),
+        Status::Ok => panic!("a FIFO must be refused"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_explicit_path_must_be_a_luau_file_directly_in_the_directory() {
+    let dir = temp_dir("explicit");
+    let txt = write(&dir, "notes.txt", "not a plugin");
+    match check_one(&txt, Some(&dir), Limits::default()).status {
+        Status::Error { message } => assert!(message.contains(".luau"), "{message}"),
+        Status::Ok => panic!("a .txt file must be refused"),
+    }
+    std::fs::create_dir_all(dir.join("nested")).unwrap();
+    let nested = write(&dir.join("nested"), "n.luau", "x = 1");
+    match check_one(&nested, Some(&dir), Limits::default()).status {
+        Status::Error { message } => {
+            assert!(message.contains("directly in the plugins directory"), "{message}")
+        }
+        Status::Ok => panic!("a nested plugin must be refused"),
+    }
+    // A dot-dot path that lands on the same nested file is refused the same way.
+    let dotdot = dir.join("nested").join("..").join("nested").join("n.luau");
+    assert!(!check_one(&dotdot, Some(&dir), Limits::default()).status.is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plugin_over_the_size_cap_is_refused_from_its_metadata() {
+    let dir = temp_dir("huge");
+    let path = dir.join("huge.luau");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(MAX_PLUGIN_BYTES + 1).unwrap();
+    let report = check_one(&path, Some(&dir), Limits::default());
+    match report.status {
+        Status::Error { message } => assert!(message.contains("larger than"), "{message}"),
+        Status::Ok => panic!("an oversized plugin must be refused"),
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

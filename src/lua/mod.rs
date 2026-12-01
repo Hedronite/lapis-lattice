@@ -28,6 +28,10 @@ pub const WALL_BUDGET: Duration = Duration::from_millis(300);
 /// well as time.
 pub const INSTRUCTIONS: u64 = 4_000_000;
 
+/// Most a plugin file may weigh. Read from metadata before the bytes are read,
+/// so a huge file costs a stat, not a heap.
+pub const MAX_PLUGIN_BYTES: u64 = 1024 * 1024;
+
 /// The limits a plugin ran under, reported so a failure can be read in context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Limits {
@@ -128,17 +132,37 @@ fn one_line(error: &mlua::Error) -> String {
     out
 }
 
-/// Whether `path` may be loaded at all: a regular file, or a symlink that
-/// resolves to a file inside `dir`. A symlink out of the plugins directory is
-/// refused, so `check` cannot be pointed at any file on the machine.
-fn inside(path: &Path, dir: &Path) -> Result<(), String> {
-    let inside_dir = dir.canonicalize().map_err(|e| format!("plugins directory: {e}"))?;
+/// Whether `path` may be loaded at all: a regular `.luau` file whose parent is
+/// `dir` itself, or a symlink that resolves to one. A link out of the plugins
+/// directory is refused, so `check` cannot be pointed at any file on the
+/// machine; a directory, a FIFO or any other non-file is refused before it is
+/// read, so a named pipe cannot hang the host; and a file over
+/// [`MAX_PLUGIN_BYTES`] is refused from its metadata.
+fn allowed(path: &Path, dir: &Path) -> Result<(), String> {
+    let plugins = dir.canonicalize().map_err(|e| format!("plugins directory: {e}"))?;
+    let link = std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false);
     let resolved = path.canonicalize().map_err(|e| format!("cannot resolve the plugin: {e}"))?;
-    if resolved.starts_with(&inside_dir) {
-        Ok(())
-    } else {
-        Err("refused: the link resolves outside the plugins directory".into())
+    if !resolved.starts_with(&plugins) {
+        return Err(if link {
+            "refused: the link resolves outside the plugins directory".into()
+        } else {
+            "refused: the path is outside the plugins directory".into()
+        });
     }
+    if resolved.parent() != Some(plugins.as_path()) {
+        return Err("refused: plugins live directly in the plugins directory".into());
+    }
+    if resolved.extension().is_none_or(|e| !e.eq_ignore_ascii_case("luau")) {
+        return Err("refused: a plugin is a .luau file".into());
+    }
+    let meta = std::fs::metadata(&resolved).map_err(|e| format!("cannot stat the plugin: {e}"))?;
+    if !meta.is_file() {
+        return Err("refused: the plugin is not a regular file".into());
+    }
+    if meta.len() > MAX_PLUGIN_BYTES {
+        return Err(format!("refused: the plugin is larger than {MAX_PLUGIN_BYTES} bytes"));
+    }
+    Ok(())
 }
 
 /// Load and run one plugin under `limits`, in its own state.
@@ -153,7 +177,7 @@ pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
     };
 
     if let Some(dir) = dir
-        && let Err(message) = inside(path, dir)
+        && let Err(message) = allowed(path, dir)
     {
         return error(message);
     }

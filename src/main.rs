@@ -749,9 +749,9 @@ fn plugin_cmd(json: bool, command: PluginCommand) -> Result<()> {
                     &json!({ "dir": dir.display().to_string(), "plugins": plugins, "limits": limits }),
                 );
             }
-            println!("{} plugin(s) in {}", plugins.len(), dir.display());
+            println!("{} plugin(s) in {}", plugins.len(), stale::printable(&dir.display().to_string()));
             for p in &plugins {
-                println!("  {:<24} {}", p.name, p.path);
+                println!("  {:<24} {}", stale::printable(&p.name), stale::printable(&p.path));
             }
             if args.limits {
                 println!(
@@ -774,7 +774,11 @@ fn plugin_cmd(json: bool, command: PluginCommand) -> Result<()> {
                     match &r.status {
                         lua::Status::Ok => println!("ok      {}  {}", r.name, r.path),
                         lua::Status::Error { message } => {
-                            println!("error   {}  {}: {message}", r.name, r.path)
+                            println!(
+                                "error   {}  {}: {message}",
+                                stale::printable(&r.name),
+                                stale::printable(&r.path)
+                            )
                         }
                     }
                 }
