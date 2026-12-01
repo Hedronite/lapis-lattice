@@ -29,7 +29,7 @@ fn run(name: &str, body: &str) -> Report {
 fn run_with(name: &str, body: &str, limits: Limits) -> Report {
     let dir = temp_dir(name);
     let path = write(&dir, "p.luau", body);
-    let report = check_one(&path, Some(&dir), limits);
+    let report = check_one(&path, &dir, limits);
     let _ = std::fs::remove_dir_all(&dir);
     report
 }
@@ -103,7 +103,7 @@ fn require_cannot_load_a_sibling_file_from_disk() {
         "probe.luau",
         "local ok, got = pcall(require, './evil')\nif ok and got == 'loaded-from-disk' then error('read a file from disk') end",
     );
-    let report = check_one(&probe, Some(&dir), Limits::default());
+    let report = check_one(&probe, &dir, Limits::default());
     assert!(report.status.is_ok(), "a plugin must not read a sibling .luau: {report:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -154,7 +154,7 @@ fn real_luau_bytecode_is_refused_rather_than_run() {
     let dir = temp_dir("bytecode");
     let path = dir.join("b.luau");
     std::fs::write(&path, &bytes).unwrap();
-    match check_one(&path, Some(&dir), Limits::default()).status {
+    match check_one(&path, &dir, Limits::default()).status {
         Status::Error { message } => assert!(message.contains("binary chunk"), "refused as text: {message}"),
         Status::Ok => panic!("bytecode ran: text mode is not enforced"),
     }
@@ -214,7 +214,7 @@ fn a_symlink_out_of_the_plugins_dir_is_refused() {
     let target = write(&outside, "real.luau", "x = 1");
     let link = dir.join("link.luau");
     std::os::unix::fs::symlink(&target, &link).unwrap();
-    let report = check_one(&link, Some(&dir), Limits::default());
+    let report = check_one(&link, &dir, Limits::default());
     match report.status {
         Status::Error { message } => assert!(message.contains("outside the plugins directory"), "{message}"),
         Status::Ok => panic!("a symlink out of the plugins directory must be refused"),
@@ -230,7 +230,7 @@ fn a_symlink_inside_the_plugins_dir_is_allowed() {
     let target = write(&dir, "real.luau", "x = 1");
     let link = dir.join("link.luau");
     std::os::unix::fs::symlink(&target, &link).unwrap();
-    assert!(check_one(&link, Some(&dir), Limits::default()).status.is_ok());
+    assert!(check_one(&link, &dir, Limits::default()).status.is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -264,7 +264,7 @@ fn a_named_pipe_is_refused_before_it_can_hang_the_host() {
     let fifo = dir.join("fifo.luau");
     let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
     assert!(status.success());
-    let report = check_one(&fifo, Some(&dir), Limits::default());
+    let report = check_one(&fifo, &dir, Limits::default());
     match report.status {
         Status::Error { message } => assert!(message.contains("not a regular file"), "{message}"),
         Status::Ok => panic!("a FIFO must be refused"),
@@ -276,13 +276,13 @@ fn a_named_pipe_is_refused_before_it_can_hang_the_host() {
 fn an_explicit_path_must_be_a_luau_file_directly_in_the_directory() {
     let dir = temp_dir("explicit");
     let txt = write(&dir, "notes.txt", "not a plugin");
-    match check_one(&txt, Some(&dir), Limits::default()).status {
+    match check_one(&txt, &dir, Limits::default()).status {
         Status::Error { message } => assert!(message.contains(".luau"), "{message}"),
         Status::Ok => panic!("a .txt file must be refused"),
     }
     std::fs::create_dir_all(dir.join("nested")).unwrap();
     let nested = write(&dir.join("nested"), "n.luau", "x = 1");
-    match check_one(&nested, Some(&dir), Limits::default()).status {
+    match check_one(&nested, &dir, Limits::default()).status {
         Status::Error { message } => {
             assert!(message.contains("directly in the plugins directory"), "{message}")
         }
@@ -290,7 +290,7 @@ fn an_explicit_path_must_be_a_luau_file_directly_in_the_directory() {
     }
     // A dot-dot path that lands on the same nested file is refused the same way.
     let dotdot = dir.join("nested").join("..").join("nested").join("n.luau");
-    assert!(!check_one(&dotdot, Some(&dir), Limits::default()).status.is_ok());
+    assert!(!check_one(&dotdot, &dir, Limits::default()).status.is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -306,7 +306,7 @@ fn a_plugin_over_the_size_cap_is_refused_from_its_metadata() {
     std::fs::write(&at_cap, &body).unwrap();
     assert_eq!(std::fs::metadata(&at_cap).unwrap().len(), 1_048_576);
     assert!(
-        check_one(&at_cap, Some(&dir), Limits::default()).status.is_ok(),
+        check_one(&at_cap, &dir, Limits::default()).status.is_ok(),
         "a plugin of exactly 1 MiB is allowed"
     );
 
@@ -314,7 +314,7 @@ fn a_plugin_over_the_size_cap_is_refused_from_its_metadata() {
     let path = dir.join("huge.luau");
     let file = std::fs::File::create(&path).unwrap();
     file.set_len(1_048_577).unwrap();
-    match check_one(&path, Some(&dir), Limits::default()).status {
+    match check_one(&path, &dir, Limits::default()).status {
         Status::Error { message } => assert!(message.contains("larger than"), "{message}"),
         Status::Ok => panic!("an oversized plugin must be refused"),
     }
@@ -375,7 +375,7 @@ fn a_clean_set_reports_ok_and_a_long_error_is_shortened() {
     assert!(all_ok(&reports), "a clean set is ok: {reports:?}");
 
     let long = write(&dir, "c.luau", "error(string.rep('x', 300))");
-    let report = check_one(&long, Some(&dir), Limits::default());
+    let report = check_one(&long, &dir, Limits::default());
     match report.status {
         Status::Error { message } => {
             assert_eq!(message.chars().count(), 201, "200 characters and an ellipsis: {message}");
@@ -648,7 +648,7 @@ fn a_valid_manifest_is_reported() {
         "demo.manifest.json",
         &manifest_json(r#"{"name":"run","argv":["lapis","plugin","list"],"surface":"pane"}"#),
     );
-    let report = check_one(&path, Some(&dir), Limits::default());
+    let report = check_one(&path, &dir, Limits::default());
     match report.manifest {
         manifest::Validity::Valid(m) => {
             assert_eq!(m.name, "demo");
@@ -672,7 +672,7 @@ fn a_manifest_with_an_unknown_field_app_or_argv_shape_is_refused() {
     ];
     for (body, want) in &bad {
         write(&dir, "demo.manifest.json", body);
-        match check_one(&path, Some(&dir), Limits::default()).manifest {
+        match check_one(&path, &dir, Limits::default()).manifest {
             manifest::Validity::Invalid { message } => {
                 assert!(message.contains(want), "want {want} in {message}")
             }
@@ -697,7 +697,7 @@ fn a_manifest_is_never_executed() {
             script.display()
         )),
     );
-    let report = check_one(&path, Some(&dir), Limits::default());
+    let report = check_one(&path, &dir, Limits::default());
     assert!(matches!(report.manifest, manifest::Validity::Valid(_)), "{:?}", report.manifest);
     assert!(!marker.exists(), "a manifest's argv is data, never a spawn");
     let _ = std::fs::remove_dir_all(&dir);
@@ -719,7 +719,7 @@ fn a_dangling_manifest_link_is_refused_not_ignored() {
     let dir = temp_dir("manifest-link");
     let path = write(&dir, "demo.luau", "x = 1");
     std::os::unix::fs::symlink(dir.join("gone.json"), dir.join("demo.manifest.json")).unwrap();
-    match check_one(&path, Some(&dir), Limits::default()).manifest {
+    match check_one(&path, &dir, Limits::default()).manifest {
         manifest::Validity::Invalid { message } => assert!(!message.is_empty(), "{message}"),
         other => panic!("a dangling manifest link is refused, not read as absent: {other:?}"),
     }
@@ -794,4 +794,52 @@ fn a_refused_file_is_skipped_and_an_allowed_plugin_still_owns_the_view() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&outside);
+}
+
+// --------------------------------------------- B5: plugin text stays in a terminal as text
+
+fn has_escape_or_bell(text: &str) -> bool {
+    text.contains('\u{1b}') || text.contains('\u{7}')
+}
+
+#[test]
+fn a_manifest_with_escape_sequences_is_printed_as_text() {
+    let dir = temp_dir("manifest-esc");
+    let path = write(&dir, "demo.luau", "x = 1");
+    write(
+        &dir,
+        "demo.manifest.json",
+        r#"{"name":"\u001b]0;PWNED\u0007\u001b[2J","version":"1","app":"lapis","commands":[]}"#,
+    );
+    let report = check_one(&path, &dir, Limits::default());
+    assert!(matches!(report.manifest, manifest::Validity::Valid(_)), "{:?}", report.manifest);
+    let line = report.human_line();
+    assert!(!has_escape_or_bell(&line), "no ESC or BEL reaches a terminal: {line:?}");
+    assert!(line.contains("PWNED"), "the text is shown, escaped: {line}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plugin_error_with_escape_sequences_is_printed_as_text() {
+    let dir = temp_dir("error-esc");
+    let path = write(&dir, "evil.luau", r#"error("\27[2J\27]0;PWNED\7")"#);
+    let report = check_one(&path, &dir, Limits::default());
+    assert!(matches!(report.status, Status::Error { .. }), "{:?}", report.status);
+    let line = report.human_line();
+    assert!(!has_escape_or_bell(&line), "no ESC or BEL reaches a terminal: {line:?}");
+    assert!(line.contains("evil"), "{line}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plugin_with_no_manifest_reports_absent_and_check_passes() {
+    let dir = temp_dir("manifest-absent");
+    let _path = write(&dir, "plain.luau", "x = 1");
+    let reports = check(&dir, None, Limits::default());
+    assert_eq!(reports.len(), 1);
+    assert!(matches!(reports[0].manifest, manifest::Validity::Absent), "{:?}", reports[0].manifest);
+    assert!(all_ok(&reports), "a plugin without a manifest is fine: {reports:?}");
+    assert!(!reports[0].human_line().contains(", manifest"), "{}", reports[0].human_line());
+    assert!(reports[0].path.ends_with("plain.luau"), "{}", reports[0].path);
+    let _ = std::fs::remove_dir_all(&dir);
 }

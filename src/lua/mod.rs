@@ -89,6 +89,34 @@ pub struct Report {
     pub status: Status,
 }
 
+impl Report {
+    /// The one human line for this report. Every plugin-supplied string goes
+    /// through [`crate::stale::printable`]: a manifest can carry ESC and BEL, and a
+    /// plugin can raise an error that does, so a terminal only ever sees text.
+    pub fn human_line(&self) -> String {
+        let name = crate::stale::printable(&self.name);
+        let path = crate::stale::printable(&self.path);
+        let manifest = match &self.manifest {
+            manifest::Validity::Absent => String::new(),
+            manifest::Validity::Valid(m) => format!(
+                ", manifest {} {} ({} command(s))",
+                crate::stale::printable(&m.name),
+                crate::stale::printable(&m.version),
+                m.commands.len()
+            ),
+            manifest::Validity::Invalid { message } => {
+                format!(", manifest refused: {}", crate::stale::printable(message))
+            }
+        };
+        match &self.status {
+            Status::Ok => format!("ok      {name}  {path}{manifest}"),
+            Status::Error { message } => {
+                format!("error   {name}  {path}: {}{manifest}", crate::stale::printable(message))
+            }
+        }
+    }
+}
+
 /// A plugin file `list` found, before anything is run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Found {
@@ -186,7 +214,7 @@ pub(crate) fn load_source(path: &Path, dir: &Path, ext: &str) -> Result<String, 
 }
 
 /// Load and run one plugin under `limits`, in its own state.
-pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
+pub fn check_one(path: &Path, dir: &Path, limits: Limits) -> Report {
     let name = name_of(path);
     let shown = path.display().to_string();
     let manifest = manifest_of(path, dir);
@@ -198,34 +226,9 @@ pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
         status: Status::Error { message },
     };
 
-    if let Some(dir) = dir
-        && let Err(message) = allowed(path, dir, "luau")
-    {
-        return error(message);
-    }
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) => {
-            return Report {
-                name,
-                path: shown,
-                limits,
-                manifest,
-                status: Status::Error { message: format!("cannot read the plugin: {e}") },
-            };
-        }
-    };
-    let source = match std::str::from_utf8(&bytes) {
-        Ok(s) => s.to_owned(),
-        Err(_) => {
-            return Report {
-                name,
-                path: shown,
-                limits,
-                manifest,
-                status: Status::Error { message: "refused: the plugin is not UTF-8 text".into() },
-            };
-        }
+    let source = match load_source(path, dir, "luau") {
+        Ok(source) => source,
+        Err(message) => return error(message),
     };
 
     let message = |e: mlua::Error| Status::Error { message: one_line(&e) };
@@ -246,10 +249,7 @@ pub fn check_one(path: &Path, dir: Option<&Path>, limits: Limits) -> Report {
 
 /// The manifest beside `path`, validated. `dir` is the plugins directory, so
 /// the same guards apply to a manifest as to a plugin.
-fn manifest_of(path: &Path, dir: Option<&Path>) -> manifest::Validity {
-    let Some(dir) = dir else {
-        return manifest::Validity::Absent;
-    };
+fn manifest_of(path: &Path, dir: &Path) -> manifest::Validity {
     match manifest::load(path, dir) {
         Ok(None) => manifest::Validity::Absent,
         Ok(Some(m)) => manifest::Validity::Valid(m),
@@ -296,8 +296,8 @@ fn prepare(lua: &Lua) -> mlua::Result<()> {
 /// Errors in one plugin never stop the next.
 pub fn check(dir: &Path, only: Option<&Path>, limits: Limits) -> Vec<Report> {
     match only {
-        Some(path) => vec![check_one(path, Some(dir), limits)],
-        None => discover(dir).into_iter().map(|p| check_one(&p, Some(dir), limits)).collect(),
+        Some(path) => vec![check_one(path, dir, limits)],
+        None => discover(dir).into_iter().map(|p| check_one(&p, dir, limits)).collect(),
     }
 }
 

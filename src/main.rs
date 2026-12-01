@@ -772,27 +772,7 @@ fn plugin_cmd(json: bool, command: PluginCommand) -> Result<()> {
                 emit_json(&json!({ "dir": dir.display().to_string(), "plugins": reports, "ok": ok }))?;
             } else {
                 for r in &reports {
-                    let manifest = match &r.manifest {
-                        lua::manifest::Validity::Absent => String::new(),
-                        lua::manifest::Validity::Valid(m) => {
-                            format!(", manifest {} {} ({} command(s))", m.name, m.version, m.commands.len())
-                        }
-                        lua::manifest::Validity::Invalid { message } => {
-                            format!(", manifest refused: {message}")
-                        }
-                    };
-                    match &r.status {
-                        lua::Status::Ok => println!(
-                            "ok      {}  {}{manifest}",
-                            stale::printable(&r.name),
-                            stale::printable(&r.path)
-                        ),
-                        lua::Status::Error { message } => println!(
-                            "error   {}  {}: {message}{manifest}",
-                            stale::printable(&r.name),
-                            stale::printable(&r.path)
-                        ),
-                    }
+                    println!("{}", r.human_line());
                 }
                 if reports.is_empty() {
                     println!("no plugins in {}", dir.display());
