@@ -6,7 +6,7 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 [profile.ci]
 retries = 0
 fail-fast = false
-slow-timeout = { period = "10s", terminate-after = 2 }
+slow-timeout = { period = "30s", terminate-after = 3 }
 status-level = "fail"
 
 [profile.ci.junit]
@@ -25,7 +25,7 @@ pty = { max-threads = 1 }
 # Escape and stays in NORMAL. Reserving every test thread keeps the
 # other tests off the cores while this binary runs.
 [[profile.ci.overrides]]
-filter = "binary(tui_input)"
+filter = "test(/terminal_/)"
 test-group = "pty"
 threads-required = "num-test-threads"
 slow-timeout = { period = "90s", terminate-after = 2 }

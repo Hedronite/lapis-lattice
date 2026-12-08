@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "crate": "lapis-graph",
+  "functions": {},
+  "lints": {
+    "src/lib.rs::clippy::indexing_slicing": 8,
+    "src/lib.rs::clippy::missing_panics_doc": 2,
+    "src/lib.rs::missing_docs": 24
+  },
+  "suppressions": {}
+}

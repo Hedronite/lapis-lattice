@@ -1,3 +1,4 @@
+#![expect(clippy::expect_used, reason = "the fake backend unwraps its own constructed values")]
 //! In-memory `TomeApi` over the real `tome_tree` types, for offline tests of the MCP
 //! wiring and the harness. Fixtures are generated in code; no tome text is stored.
 

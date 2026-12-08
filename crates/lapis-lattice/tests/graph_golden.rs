@@ -1,3 +1,4 @@
+#![expect(clippy::expect_used, reason = "test fixtures operate on known-good graph data")]
 //! The serialized whole-vault snapshot must stay byte-identical to the base
 //! commit's. The golden file is generated from this same fixture vault at the
 //! commit before the shared graph crate moved out.

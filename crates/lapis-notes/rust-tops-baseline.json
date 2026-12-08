@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "crate": "lapis-notes",
+  "functions": {
+    "src/contain.rs::clean_rel": 12.011835292183775,
+    "src/contain.rs::contained_new": 7.0,
+    "src/create.rs::create_new": 8.0,
+    "src/create.rs::target_path": 10.0082189529054,
+    "src/error.rs::Error::exit_code": 12.0,
+    "src/error.rs::Error::from": 12.0,
+    "src/error.rs::Error::kind": 20.0,
+    "src/error.rs::Error::message": 12.0,
+    "src/fsutil.rs::publish_with": 11.070023148148149,
+    "src/fsutil.rs::replace": 14.002242476851848,
+    "src/fsutil.rs::stage": 10.1
+  },
+  "coverage": {
+    "crate_line": 87.41610738255034,
+    "crate_region": 88.56466876971609,
+    "files": {
+      "src/error.rs": 0.0,
+      "src/fsutil.rs": 85.23489932885906,
+      "src/lib.rs": 0.0,
+      "src/overlay.rs": 86.11111111111111
+    }
+  },
+  "lints": {
+    "src/contain.rs::clippy::missing_errors_doc": 4,
+    "src/create.rs::clippy::let_underscore_must_use": 13,
+    "src/create.rs::clippy::missing_errors_doc": 10,
+    "src/create.rs::clippy::missing_panics_doc": 12,
+    "src/create.rs::clippy::panic": 9,
+    "src/create.rs::elided_lifetimes_in_paths": 2,
+    "src/create.rs::missing_docs": 8,
+    "src/error.rs::clippy::exhaustive_enums": 2,
+    "src/error.rs::missing_docs": 4,
+    "src/fsutil.rs::clippy::let_underscore_must_use": 9,
+    "src/fsutil.rs::clippy::missing_errors_doc": 12,
+    "src/fsutil.rs::clippy::missing_panics_doc": 4,
+    "src/fsutil.rs::clippy::panic": 1,
+    "src/lib.rs::clippy::missing_errors_doc": 2,
+    "src/overlay.rs::clippy::exhaustive_enums": 2,
+    "src/overlay.rs::clippy::missing_errors_doc": 4,
+    "src/overlay.rs::clippy::struct_excessive_bools": 2,
+    "src/overlay.rs::missing_docs": 30,
+    "src/slug.rs::clippy::missing_panics_doc": 1,
+    "src/taxonomy.rs::clippy::missing_panics_doc": 1,
+    "src/taxonomy.rs::missing_docs": 4
+  },
+  "suppressions": {}
+}
