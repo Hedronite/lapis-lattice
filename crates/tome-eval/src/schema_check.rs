@@ -1,3 +1,4 @@
+#![expect(clippy::expect_used, reason = "schema checks unwrap values validated by the preceding parse")]
 //! Minimal JSON Schema (2020-12 subset) checker so results can be validated against
 //! the committed `tome-eval-result.schema.json` without Python or a new crate.
 //! Supports: $ref (#/$defs/...), oneOf, allOf with if/then on const, type (incl.

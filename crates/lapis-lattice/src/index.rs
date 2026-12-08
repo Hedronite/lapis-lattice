@@ -1,3 +1,4 @@
+#![expect(clippy::expect_used, reason = "the index write path operates on a validated schema connection")]
 use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
