@@ -200,7 +200,7 @@ jobs:
           fallback: none
       - run: |
           mkdir -p target/coverage
-          cargo llvm-cov nextest --workspace --all-features \
+          cargo llvm-cov nextest --workspace --all-features --profile ci \
             --lcov --output-path target/coverage/lcov.info
           test -s target/coverage/lcov.info
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
