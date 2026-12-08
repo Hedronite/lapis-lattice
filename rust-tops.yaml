@@ -34,12 +34,12 @@ exemptions:
   - path: "**"
     layer: "property"
     reason: "class binary-cli does not require the property layer; of the 704 test(s) adopt listed in the workspace, none has a name segment starting with `property`"
-    owner: "hedronite-team"
+    owner: "lapis-maintainers"
     expires: "2027-03-08"
   - path: "**"
     layer: "acceptance"
     reason: "class binary-cli requires the acceptance layer; of the 704 test(s) adopt listed in the workspace, none has a name segment starting with `acceptance`; 75 of this crate's tests look like acceptance tests, with no prefix only they share"
-    owner: "hedronite-team"
+    owner: "lapis-maintainers"
     expires: "2027-03-08"
 gates:
   coverage:

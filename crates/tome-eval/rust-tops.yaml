@@ -34,12 +34,12 @@ exemptions:
   - path: "**"
     layer: "property"
     reason: "class library-util does not require the property layer; of the 704 test(s) adopt listed in the workspace, none has a name segment starting with `property`"
-    owner: "hedronite-team"
+    owner: "lapis-maintainers"
     expires: "2027-03-08"
   - path: "**"
     layer: "acceptance"
     reason: "class library-util does not require the acceptance layer; of the 704 test(s) adopt listed in the workspace, none has a name segment starting with `acceptance`"
-    owner: "hedronite-team"
+    owner: "lapis-maintainers"
     expires: "2027-03-08"
 gates:
   coverage:

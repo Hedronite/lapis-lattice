@@ -69,6 +69,9 @@ canonical_slugs = (
     "https://raw.githubusercontent.com/Hedronite/lapis-lattice",
     "https://github.com/Hedronite/lapis-lattice",
     "Hedronite/lapis-lattice",
+    "https://raw.githubusercontent.com/Hedronite/rust-tops",
+    "https://github.com/Hedronite/rust-tops",
+    "Hedronite/rust-tops",
 )
 # Exact literals allowed in one file. A literal is removed from the line before
 # the patterns run again, so anything else on the same line (or a new line in the
