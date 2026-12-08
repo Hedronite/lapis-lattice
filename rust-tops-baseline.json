@@ -336,7 +336,7 @@
   "coverage": {
     "files": {
       "src/backend.rs": 88.53383458646617,
-      "src/desktop_services.rs": 83.08724832214764,
+      "src/desktop_services.rs": 82.28,
       "src/desktop_session.rs": 85.0,
       "src/doctor.rs": 0.0,
       "src/embedder.rs": 89.95633187772926,

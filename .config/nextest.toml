@@ -6,6 +6,10 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 [profile.ci]
 retries = 0
 fail-fast = false
+# These four PTY screens already run in ci.yml's test job. Under llvm-cov
+# instrumentation their terminal reads stall past any reasonable timeout,
+# so the coverage gate and nextest skip them here.
+default-filter = "not (test(/terminal_(paste_selection_undo_and_external_save_guards|workflows_outline_history_palette_states_tasks_and_notes_routes|missing_index_offers_background_build_and_leaves_built_health|screen_decoder_handles_incremental_status_repaints)/))"
 slow-timeout = { period = "30s", terminate-after = 3 }
 status-level = "fail"
 
