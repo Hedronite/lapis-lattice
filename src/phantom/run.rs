@@ -18,7 +18,7 @@
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -56,11 +56,15 @@ thread_local! {
 }
 
 /// How long one call may run before the child is killed.
-pub const TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a code-graph call may run before the child is killed.
+pub const GRAPH_TIMEOUT: Duration = Duration::from_secs(15);
 /// Bytes read from the child's stdout; an envelope is far smaller.
 pub const STDOUT_CAP: usize = 1 << 20;
+/// Bytes read from a code-graph call's stdout (8 MiB).
+pub const GRAPH_STDOUT_CAP: usize = 8 << 20;
 /// Bytes read from the child's stderr, which only feeds an error's last line.
-pub const STDERR_CAP: usize = 64 << 10;
+pub(crate) const STDERR_CAP: usize = 64 << 10;
 
 /// The settings a `phantom-fractal` child reads itself, so they pass. The
 /// `PHANTOM_*` prefix is deliberately not allowlisted: a token named
@@ -122,7 +126,7 @@ fn tail(stderr: &str) -> String {
 }
 
 /// G0c: the checks [`run`] makes immediately before spawn.
-pub fn recheck(path: &Path) -> Result<(), RunError> {
+pub(crate) fn recheck(path: &Path) -> Result<(), RunError> {
     let fail = |reason| Err(RunError::Recheck { path: path.to_path_buf(), reason });
     if !path.is_absolute() {
         return fail("not an absolute path");
@@ -148,6 +152,30 @@ pub fn run(path: &Path, args: &[&str]) -> Result<Reply, RunError> {
 
 /// [`run`] with its own time limit.
 pub fn run_within(path: &Path, args: &[&str], timeout: Duration) -> Result<Reply, RunError> {
+    run_with_cap(path, args, timeout, STDOUT_CAP)
+}
+
+/// [`run_within`] with its own stdout cap and timeout, used by the code-graph
+/// client (8 MiB / 15 s). All child-bounding rules of [`run_within`] apply.
+pub fn run_with_cap(
+    path: &Path,
+    args: &[&str],
+    timeout: Duration,
+    stdout_cap: usize,
+) -> Result<Reply, RunError> {
+    let mut child = spawn_child(path, args)?;
+    let (tx, rx) = mpsc::channel();
+    start_drains(&mut child, stdout_cap, tx);
+    let deadline = Instant::now() + timeout;
+    let streams = collect_streams(&mut child, &rx, deadline, timeout, stdout_cap)?;
+    let status = wait_status(&mut child, deadline, timeout, path)?;
+    let stderr = String::from_utf8_lossy(&streams.stderr).into_owned();
+    finish(status, &streams.stdout, stderr)
+}
+
+/// Re-check the path, build the allowlisted command, and spawn the child in
+/// its own process group.
+fn spawn_child(path: &Path, args: &[&str]) -> Result<Running, RunError> {
     recheck(path)?;
     let mut command = Command::new(path);
     command
@@ -161,45 +189,70 @@ pub fn run_within(path: &Path, args: &[&str], timeout: Duration) -> Result<Reply
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let child = command.spawn().map_err(|source| RunError::Spawn { path: path.to_path_buf(), source })?;
-    let mut child = Running { child, reaped: false };
+    let child = Running { child, reaped: false };
     #[cfg(test)]
     AFTER_SPAWN.with_borrow(|hook| {
         if let Some(hook) = hook {
             hook()
         }
     });
-    let (tx, rx) = mpsc::channel();
+    Ok(child)
+}
+
+/// Start one reader thread per piped stream.
+fn start_drains(child: &mut Running, stdout_cap: usize, tx: mpsc::Sender<Drained>) {
     if let Some(out) = child.child.stdout.take() {
-        drain("stdout", out, STDOUT_CAP, tx.clone());
+        drain("stdout", out, stdout_cap, tx.clone());
     }
     if let Some(err) = child.child.stderr.take() {
         drain("stderr", err, STDERR_CAP, tx);
     }
-    // Both streams end when the child exits, unless something it started still
-    // holds them open; the deadline covers that too.
-    let deadline = Instant::now() + timeout;
+}
+
+/// Wait for both stream readers, enforcing the deadline and both caps.
+fn collect_streams(
+    child: &mut Running,
+    rx: &mpsc::Receiver<Drained>,
+    deadline: Instant,
+    timeout: Duration,
+    stdout_cap: usize,
+) -> Result<Streams, RunError> {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     for _ in 0..2 {
         let left = deadline.saturating_duration_since(Instant::now());
-        match rx.recv_timeout(left) {
-            Ok(Drained { stream: "stdout", bytes, over: false }) => stdout = bytes,
-            Ok(Drained { bytes, over: false, .. }) => stderr = bytes,
-            Ok(Drained { stream, over: true, .. }) => {
-                child.stop();
-                let cap = if stream == "stdout" { STDOUT_CAP } else { STDERR_CAP };
-                return Err(RunError::Overflow { stream, cap });
-            }
+        let drained = match rx.recv_timeout(left) {
+            Ok(drained) => drained,
             Err(_) => {
                 child.stop();
                 return Err(RunError::Timeout { after: timeout });
             }
+        };
+        if drained.over {
+            let cap = if drained.stream == "stdout" { stdout_cap } else { STDERR_CAP };
+            child.stop();
+            return Err(RunError::Overflow { stream: drained.stream, cap });
+        }
+        if drained.stream == "stdout" {
+            stdout = drained.bytes;
+        } else {
+            stderr = drained.bytes;
         }
     }
-    let status = loop {
+    Ok(Streams { stdout, stderr })
+}
+
+/// Wait for the child's exit status until the deadline, then stop it.
+fn wait_status(
+    child: &mut Running,
+    deadline: Instant,
+    timeout: Duration,
+    path: &Path,
+) -> Result<ExitStatus, RunError> {
+    loop {
         match child.child.try_wait() {
             Ok(Some(status)) => {
                 child.reaped = true;
-                break status;
+                return Ok(status);
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
             Ok(None) => {
@@ -211,20 +264,29 @@ pub fn run_within(path: &Path, args: &[&str], timeout: Duration) -> Result<Reply
                 return Err(RunError::Spawn { path: path.to_path_buf(), source });
             }
         }
-    };
-    let stderr = String::from_utf8_lossy(&stderr).into_owned();
-    let status = status.code();
-    match status {
-        Some(n) if EXITS.contains(&i64::from(n)) => {}
-        _ => return Err(RunError::UnknownStatus { status, stderr }),
     }
-    match envelope::parse(&stdout) {
+}
+
+/// Turn the exit status and stdout into a [`Reply`] or a typed error.
+fn finish(status: ExitStatus, stdout: &[u8], stderr: String) -> Result<Reply, RunError> {
+    let code = status.code();
+    match code {
+        Some(n) if EXITS.contains(&i64::from(n)) => {}
+        _ => return Err(RunError::UnknownStatus { status: code, stderr }),
+    }
+    match envelope::parse(stdout) {
         Ok(reply) => Ok(reply),
-        Err(ParseError::NotEnvelope(_)) if status != Some(0) => {
-            Err(RunError::Failed { status: status.unwrap_or_default(), stderr })
+        Err(ParseError::NotEnvelope(_)) if code != Some(0) => {
+            Err(RunError::Failed { status: code.unwrap_or_default(), stderr })
         }
         Err(e) => Err(RunError::Envelope(e)),
     }
+}
+
+/// Both bounded streams once their readers finish.
+struct Streams {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
 }
 
 /// One stream read to its end, or to one byte past its cap.
@@ -238,9 +300,9 @@ fn drain(stream: &'static str, from: impl Read + Send + 'static, cap: usize, tx:
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         // A read error ends the stream like EOF; the status still decides.
-        let _ = from.take(cap as u64 + 1).read_to_end(&mut bytes);
+        drop(from.take(cap as u64 + 1).read_to_end(&mut bytes));
         let over = bytes.len() > cap;
-        let _ = tx.send(Drained { stream, bytes, over });
+        drop(tx.send(Drained { stream, bytes, over }));
     });
 }
 
@@ -280,6 +342,6 @@ fn stop(child: &mut Child) {
         // pid is still the id of the group `process_group(0)` gave it.
         unsafe { libc::killpg(group, libc::SIGKILL) };
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(child.kill());
+    drop(child.wait());
 }

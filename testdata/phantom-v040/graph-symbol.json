@@ -1,0 +1,77 @@
+{
+  "ok": true,
+  "data": {
+    "generated_at": "2026-11-30T00:00:00Z",
+    "vault": "demo-rust-01234567",
+    "truncated": false,
+    "nodes": [
+      {
+        "id": "crates/core/src/lib.rs#Gate#struct#0",
+        "path": "crates/core/src/lib.rs",
+        "title": "crates/core/src/lib.rs::Gate",
+        "domain": null,
+        "kind": "struct",
+        "degree": 2,
+        "dangling": false,
+        "lang": "rust",
+        "rank": 0.75
+      },
+      {
+        "id": "cmd/serve/main.go#Serve#function#0",
+        "path": "cmd/serve/main.go",
+        "title": "cmd/serve/main.go::Serve",
+        "domain": null,
+        "kind": "function",
+        "degree": 1,
+        "dangling": false,
+        "lang": "go",
+        "rank": 0.3
+      },
+      {
+        "id": "web/src/app.ts#render#function#0",
+        "path": "web/src/app.ts",
+        "title": "web/src/app.ts::render",
+        "domain": null,
+        "kind": "function",
+        "degree": 1,
+        "dangling": false,
+        "lang": "ts",
+        "rank": 0.2
+      }
+    ],
+    "edges": [
+      {
+        "src": "crates/core/src/lib.rs#Gate#struct#0",
+        "dst": "cmd/serve/main.go#Serve#function#0",
+        "dst_raw": null,
+        "resolved": true,
+        "exact": true,
+        "confidence": 1.0,
+        "weight": 4
+      },
+      {
+        "src": "cmd/serve/main.go#Serve#function#0",
+        "dst": "web/src/app.ts#render#function#0",
+        "dst_raw": null,
+        "resolved": true,
+        "exact": false,
+        "confidence": 0.65,
+        "reasons": [
+          "trait_dispatch",
+          "unresolved_refs"
+        ],
+        "weight": 2
+      }
+    ],
+    "exact": true,
+    "reasons": []
+  },
+  "meta": {
+    "stale": false,
+    "head": "abc123",
+    "index_head": "abc123",
+    "rank_epoch": 7
+  },
+  "error": null,
+  "schema": 1
+}

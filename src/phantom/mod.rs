@@ -6,6 +6,8 @@
 //! group), so `tests/phantom_*.rs` include this module and call the same
 //! functions the binary ships.
 
-pub mod discover;
+/// Typed Phantom v0.4.0 code-graph client (`repos`, `graph`, `show`).
+pub mod client;
+pub(crate) mod discover;
 pub mod envelope;
 pub mod run;

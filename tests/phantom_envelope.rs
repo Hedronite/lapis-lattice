@@ -1,6 +1,6 @@
 //! G0c, G3a-G3c, T1-T2: the re-check before spawn, the inbound envelope, exits,
 //! and what Lapis refuses to do with Phantom's JSON. Envelope fixtures follow
-//! Phantom SPEC §9 and Phantom's proto at `486e5f3`, `schema` included
+//! Phantom SPEC §9 and Phantom's proto at `a7be9b7`, `schema` included
 //! (`crates/phantom-fractal-proto/src/lib.rs`). Phantom runs as stub scripts.
 
 #![cfg(unix)]
@@ -58,7 +58,7 @@ fn phantom_stub(stdout: &str, code: i32) -> (PathBuf, PathBuf) {
 }
 
 const SUCCESS: &str = r#"{"schema":1,"ok":true,"data":{"version":"0.0.1","schema":1},"error":null}"#;
-/// `Envelope::<String>::failure(ErrorKind::NotFound, "missing")` at `486e5f3`.
+/// `Envelope::<String>::failure(ErrorKind::NotFound, "missing")` at `a7be9b7`.
 const NOT_FOUND: &str =
     r#"{"schema":1,"ok":false,"data":null,"error":{"kind":"not_found","message":"missing","exit":3}}"#;
 
@@ -102,7 +102,7 @@ fn g3a_section_9_meta_parses() {
 
 // ------------------------------------------------------------------ G3b
 
-/// The raw JSON of `unknown_json_fields_are_ignored` at `486e5f3`.
+/// The raw JSON of `unknown_json_fields_are_ignored` at `a7be9b7`.
 #[test]
 fn g3b_unknown_fields_parse_equal_to_the_stripped_envelope() {
     let raw = r#"{
@@ -522,4 +522,33 @@ fn rows_are_text_from_the_capped_reply() {
 
     assert_eq!(parse(SUCCESS).unwrap().rows(), [r#"{"version":"0.0.1","schema":1}"#]);
     assert_eq!(parse(NOT_FOUND).unwrap().rows(), ["exit 3 not_found: missing"]);
+}
+
+// ------------------------------------------------------------------ G1-11 meta.stale
+
+/// `meta.stale` is read after `schema` passes, optionally; `meta.next` is not
+/// followed and never affects truncation or stale.
+#[test]
+fn g1_11_meta_stale_is_parsed_after_schema_and_next_is_ignored() {
+    let raw = r#"{"schema":1,"ok":true,"data":null,"error":null,"meta":{"stale":true,"next":"cursor-2"}}"#;
+    let reply = parse(raw).expect("stale true envelope");
+    assert_eq!(reply.stale, Some(true));
+    assert!(!reply.truncated);
+    let raw = r#"{"schema":1,"ok":true,"data":null,"error":null,"meta":{"stale":false}}"#;
+    assert_eq!(parse(raw).expect("stale false envelope").stale, Some(false));
+    let raw = r#"{"schema":1,"ok":true,"data":[],"error":null}"#;
+    assert_eq!(parse(raw).expect("no meta envelope").stale, None);
+    let raw = r#"{"schema":1,"ok":true,"data":null,"error":null,"meta":{"latency_ms":4}}"#;
+    assert_eq!(parse(raw).expect("meta without stale").stale, None);
+    let raw = r#"{"schema":1,"ok":true,"data":null,"error":null,"meta":{"stale":"yes"}}"#;
+    assert_eq!(parse(raw).expect("non-bool stale is ignored").stale, None);
+    let raw = r#"{"schema":1,"ok":true,"data":null,"error":null,"meta":null}"#;
+    assert_eq!(parse(raw).expect("null meta").stale, None);
+}
+
+/// A wrong schema refuses before `meta` is read, so its `stale` never surfaces.
+#[test]
+fn g1_11_wrong_schema_refuses_before_meta_stale() {
+    let raw = r#"{"schema":2,"ok":true,"data":null,"error":null,"meta":{"stale":true}}"#;
+    assert!(matches!(parse(raw), Err(ParseError::Schema(_))), "schema 2 refuses");
 }
