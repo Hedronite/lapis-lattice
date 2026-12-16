@@ -104,16 +104,29 @@ async fn workflows_round_trip_on_a_temporary_vault() {
         assert!(service.trash_list().unwrap().contains(&trashed));
         assert_eq!(service.restore(&trashed).unwrap(), "notes/Tasks.md");
         assert!(vault.join("notes/Tasks.md").is_file());
+    })
+    .await;
+    std::fs::remove_dir_all(root).unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
+async fn watcher_reports_external_write_without_showing_the_index() {
+    let (root, mut service) = fixture();
+    service.ctx.force_http = false;
+    let vault = root.clone();
+    std::fs::write(vault.join("Inside.md"), "# Inside\n").unwrap();
+    let result = tokio::task::spawn_blocking(move || {
         // The watch starts on first use and reports a later write, never the index.
         assert!(service.changed_paths().is_empty());
-        std::fs::write(vault.join(&inside), "# Inside\n\nchanged outside\n").unwrap();
+        std::fs::write(vault.join("Inside.md"), "# Inside\n\nchanged outside\n").unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
         let mut seen = Vec::new();
-        while std::time::Instant::now() < deadline && !seen.iter().any(|p| p == &inside) {
+        while std::time::Instant::now() < deadline && !seen.iter().any(|p| p == "Inside.md") {
             std::thread::sleep(std::time::Duration::from_millis(100));
             seen.extend(service.changed_paths());
         }
-        assert!(seen.iter().any(|p| p == &inside), "watcher reported {seen:?}");
+        assert!(seen.iter().any(|p| p == "Inside.md"), "watcher reported {seen:?}");
         assert!(seen.iter().all(|p| !p.starts_with(".lapis")), "{seen:?}");
     })
     .await;
@@ -134,7 +147,7 @@ async fn empty_index_is_distinct_and_explicit_build_enables_canonical_search() {
         assert_eq!(service.build_index().unwrap(), 1);
         let after = service.search("Needle").unwrap();
         assert_eq!(after.indexed_documents, 1);
-        assert_eq!(after.hits[0].path, "Needle.md");
+        assert_eq!(after.hits.first().map(|h| h.path.as_str()), Some("Needle.md"));
     })
     .await;
     std::fs::remove_dir_all(root).unwrap();
@@ -257,7 +270,7 @@ fn phantom_stub(name: &str, body: &str) -> PathBuf {
         std::process::id(),
         SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let _ = std::fs::remove_dir_all(&dir);
+    drop(std::fs::remove_dir_all(&dir));
     std::fs::create_dir_all(&dir).unwrap();
     let bin = dir.join(crate::phantom::discover::BINARY);
     std::fs::write(&bin, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -280,7 +293,7 @@ fn fixture_script() -> PathBuf {
         std::process::id(),
         SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let _ = std::fs::remove_dir_all(&dir);
+    drop(std::fs::remove_dir_all(&dir));
     std::fs::create_dir_all(&dir).unwrap();
     for (name, content) in [
         ("repos", include_str!("../testdata/phantom-v040/repos.json")),
@@ -333,13 +346,14 @@ async fn code_service_maps_fixture_replies() {
     let result = tokio::task::spawn_blocking(move || {
         let repos = service.code_repos().unwrap();
         assert_eq!(repos.len(), 3);
-        assert_eq!(repos[0].key, "demo-rust-01234567");
-        assert_eq!(repos[0].name, "demo-rust");
-        assert_eq!(repos[0].lang, "rust");
-        assert_eq!((repos[0].files, repos[0].symbols, repos[0].stale), (12, 345, false));
-        assert_eq!(repos[1].lang, "ts");
-        assert!(repos[1].stale);
-        assert_eq!(repos[2].lang, "other");
+        assert!(repos.first().is_some_and(|repo| {
+            repo.key == "demo-rust-01234567"
+                && repo.name == "demo-rust"
+                && repo.lang == "rust"
+                && (repo.files, repo.symbols, repo.stale) == (12, 345, false)
+        }));
+        assert_eq!(repos.get(1).map(|repo| (repo.lang.as_str(), repo.stale)), Some(("ts", true)));
+        assert_eq!(repos.get(2).map(|repo| repo.lang.as_str()), Some("other"));
         let request = CodeGraphRequest {
             repo: "demo-rust-01234567".into(),
             granularity: CodeGranularity::Files,
@@ -361,8 +375,25 @@ async fn code_service_maps_fixture_replies() {
                 ("trait_dispatch", "Trait dispatch is heuristic", None),
             ]
         );
+    })
+    .await;
+    std::fs::remove_dir_all(root).unwrap();
+    result.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn code_service_formats_symbol_preview() {
+    let (root, service) = fixture_with_phantom(Some(fixture_script()));
+    let result = tokio::task::spawn_blocking(move || {
         let symbols = service
-            .code_graph(&CodeGraphRequest { granularity: CodeGranularity::Symbols, depth: None, ..request })
+            .code_graph(&CodeGraphRequest {
+                repo: "demo-rust-01234567".into(),
+                granularity: CodeGranularity::Symbols,
+                focus: None,
+                depth: None,
+                max_nodes: 2000,
+            })
             .unwrap();
         assert_eq!(symbols.snapshot.vault, "demo-rust-01234567");
         let preview =

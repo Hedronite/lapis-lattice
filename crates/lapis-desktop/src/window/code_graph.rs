@@ -7,7 +7,7 @@ use super::render::{chip, panel, rule};
 use crate::code_view::{self, DASHED_LEGEND, GraphSource, repo_label, request_for, select_repo};
 use crate::graph_data;
 use crate::scene::{Filters, Scene};
-use crate::services::CodeGranularity;
+use crate::services::{CodeGranularity, CodeGraphReply, CodeGraphRequest, CodeRepo};
 use crate::sim::ForceSim;
 use gpui_kit::{
     Context, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -194,15 +194,53 @@ impl Root {
         self.load_code_repos(window, cx);
     }
 
-    fn load_code_repos(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn arm_code_load(&mut self) -> u64 {
         self.load_epoch += 1;
         let epoch = self.load_epoch;
         self.loading = true;
-        self.error = None;
         self.press = None;
         self.hover = None;
         self.preview_epoch += 1;
         self.peek = None;
+        epoch
+    }
+
+    fn apply_code_repos(
+        &mut self,
+        result: Result<Vec<CodeRepo>, String>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.loading = false;
+        match result {
+            Ok(repos) if !repos.is_empty() => self.adopt_code_repos(repos, window, cx),
+            Ok(_) => self.clear_code_repos(None, cx),
+            Err(error) => self.clear_code_repos(Some(error), cx),
+        }
+        window.refresh();
+    }
+
+    fn adopt_code_repos(&mut self, repos: Vec<CodeRepo>, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.code.loaded = true;
+        self.code.repos = repos;
+        let keep = self.code.active.and_then(|index| self.code.repos.get(index)).map(|repo| repo.key.clone());
+        let index = keep.and_then(|key| self.code.repos.iter().position(|repo| repo.key == key)).unwrap_or(0);
+        select_repo(&mut self.code, index);
+        self.load_code_graph(window, cx);
+    }
+
+    fn clear_code_repos(&mut self, error: Option<String>, cx: &mut Context<'_, Self>) {
+        self.code.loaded = true;
+        self.code.repos = Vec::new();
+        self.code.active = None;
+        self.code.repos_error = error;
+        self.clear_code_view();
+        cx.notify();
+    }
+
+    fn load_code_repos(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let epoch = self.arm_code_load();
+        self.error = None;
         self.code.repos_error = None;
         self.code.graph_error = None;
         let services = self.services.clone();
@@ -218,39 +256,7 @@ impl Root {
                 if this.load_epoch != epoch {
                     return;
                 }
-                this.loading = false;
-                match result {
-                    Ok(repos) if !repos.is_empty() => {
-                        this.code.loaded = true;
-                        this.code.repos = repos;
-                        let keep = this
-                            .code
-                            .active
-                            .and_then(|index| this.code.repos.get(index))
-                            .map(|repo| repo.key.clone());
-                        let index = keep
-                            .and_then(|key| this.code.repos.iter().position(|repo| repo.key == key))
-                            .unwrap_or(0);
-                        select_repo(&mut this.code, index);
-                        this.load_code_graph(window, cx);
-                    }
-                    Ok(_) => {
-                        this.code.loaded = true;
-                        this.code.repos = Vec::new();
-                        this.code.active = None;
-                        this.clear_code_view();
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        this.code.loaded = true;
-                        this.code.repos = Vec::new();
-                        this.code.active = None;
-                        this.code.repos_error = Some(error);
-                        this.clear_code_view();
-                        cx.notify();
-                    }
-                }
-                window.refresh();
+                this.apply_code_repos(result, window, cx);
             }));
         })
         .detach();
@@ -272,26 +278,56 @@ impl Root {
         self.reload_code(window, cx);
     }
 
-    fn load_code_graph(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    fn take_code_graph_request(&mut self, cx: &mut Context<'_, Self>) -> Option<CodeGraphRequest> {
         self.code.graph_error = None;
         self.error = None;
-        let Some(request) = request_for(&self.code) else {
-            self.clear_code_view();
-            cx.notify();
-            return;
-        };
-        self.load_epoch += 1;
-        let epoch = self.load_epoch;
-        self.loading = true;
-        self.press = None;
-        self.hover = None;
-        self.preview_epoch += 1;
-        self.peek = None;
-        self.selected = None;
+        if let Some(request) = request_for(&self.code) {
+            return Some(request);
+        }
+        self.clear_code_view();
+        cx.notify();
+        None
+    }
+
+    fn begin_code_graph_sim(&mut self) -> std::sync::Arc<std::sync::Mutex<graph_data::Unfolding>> {
         let slot = std::sync::Arc::new(std::sync::Mutex::new(graph_data::Unfolding::default()));
         (self.unfolding, self.unfolded, self.camera_held) =
             (Some(std::sync::Arc::clone(&slot)), false, false);
         (self.glide, self.camera_to) = (None, None);
+        slot
+    }
+
+    fn apply_code_graph_result(
+        &mut self,
+        result: Result<(CodeGraphReply, graph_data::Laid, Option<String>), String>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.loading = false;
+        match result {
+            Ok((reply, laid, view_line)) => {
+                code_view::record_reply(&mut self.code, &reply);
+                self.snapshot = Some(std::sync::Arc::new(reply.snapshot));
+                self.adopt(laid);
+                self.remember(cx);
+                self.error = view_line;
+            }
+            Err(error) => {
+                self.code.graph_error = Some(error);
+                self.clear_code_view();
+            }
+        }
+        cx.notify();
+        window.refresh();
+    }
+
+    fn load_code_graph(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(request) = self.take_code_graph_request(cx) else {
+            return;
+        };
+        let epoch = self.arm_code_load();
+        self.selected = None;
+        let slot = self.begin_code_graph_sim();
         let drilldown_file = self.code.drilldown_file.clone();
         let hook = self.graph_view.clone();
         let services = self.services.clone();
@@ -318,22 +354,7 @@ impl Root {
                 if this.load_epoch != epoch {
                     return;
                 }
-                this.loading = false;
-                match result {
-                    Ok((reply, laid, view_line)) => {
-                        code_view::record_reply(&mut this.code, &reply);
-                        this.snapshot = Some(std::sync::Arc::new(reply.snapshot));
-                        this.adopt(laid);
-                        this.remember(cx);
-                        this.error = view_line;
-                    }
-                    Err(error) => {
-                        this.code.graph_error = Some(error);
-                        this.clear_code_view();
-                    }
-                }
-                cx.notify();
-                window.refresh();
+                this.apply_code_graph_result(result, window, cx);
             }));
         })
         .detach();
@@ -698,8 +719,24 @@ impl Root {
         theme: &gpui_omarchy::Theme,
         _cx: &mut Context<'_, Self>,
     ) -> gpui_kit::Div {
-        let swatch = |colour: Hsla| div().flex_none().size(px(8.)).rounded(px(4.)).bg(colour);
-        let mut card = div()
+        let mut card = self.code_legend_card(summary, theme);
+        if let Some(hud) = self.code_legend_hud(theme) {
+            card = card.child(hud);
+        }
+        if !quiet {
+            card = self.code_legend_languages(card, theme);
+        }
+        card.child(
+            div()
+                .id("f-theme")
+                .mt_1()
+                .text_color(theme.secondary.opacity(0.7))
+                .child(format!("{} theme", theme.name)),
+        )
+    }
+
+    fn code_legend_card(&self, summary: String, theme: &gpui_omarchy::Theme) -> gpui_kit::Div {
+        div()
             .absolute()
             .left(px(12.))
             .bottom(px(12.))
@@ -719,110 +756,138 @@ impl Root {
                     .text_sm()
                     .text_color(if self.error.is_some() { theme.danger } else { theme.foreground })
                     .child(summary),
-            );
-        let hud = code_view::code_hud(&self.code);
-        let hud_line = hud.line();
-        if !hud_line.is_empty() {
-            card = card.child(
-                div()
-                    .id("code-hud")
-                    .aria_label(hud_line.clone())
-                    .text_color(theme.secondary)
-                    .child(hud_line)
-                    .test_support(),
-            );
+            )
+    }
+
+    fn code_legend_hud(&self, theme: &gpui_omarchy::Theme) -> Option<gpui_kit::AnyElement> {
+        let hud_line = code_view::code_hud(&self.code).line();
+        if hud_line.is_empty() {
+            return None;
         }
-        if !quiet {
-            for (slot, lang) in code_view::legend_languages(&self.scene).into_iter().enumerate() {
-                let label = code_view::code_lang_label(lang);
-                card = card.child(
-                    div()
-                        .id(format!("code-legend-lang-{slot}"))
-                        .role(gpui_kit::Role::ListItem)
-                        .aria_label(label)
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_color(theme.secondary)
-                        .child(swatch(super::board::code_hsla(theme, lang, true)))
-                        .child(label)
-                        .test_support(),
-                );
-            }
+        Some(
+            div()
+                .id("code-hud")
+                .aria_label(hud_line.clone())
+                .text_color(theme.secondary)
+                .child(hud_line)
+                .test_support()
+                .into_any_element(),
+        )
+    }
+
+    fn code_legend_languages(&self, mut card: gpui_kit::Div, theme: &gpui_omarchy::Theme) -> gpui_kit::Div {
+        let swatch = |colour: Hsla| div().flex_none().size(px(8.)).rounded(px(4.)).bg(colour);
+        for (slot, lang) in code_view::legend_languages(&self.scene).into_iter().enumerate() {
+            let label = code_view::code_lang_label(lang);
             card = card.child(
                 div()
-                    .id("code-legend-dashed")
+                    .id(format!("code-legend-lang-{slot}"))
                     .role(gpui_kit::Role::ListItem)
-                    .aria_label(DASHED_LEGEND)
+                    .aria_label(label)
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .text_color(theme.secondary)
-                    .child(format!("– – {DASHED_LEGEND}"))
+                    .child(swatch(super::board::code_hsla(theme, lang, true)))
+                    .child(label)
                     .test_support(),
             );
         }
         card.child(
             div()
-                .id("f-theme")
-                .mt_1()
-                .text_color(theme.secondary.opacity(0.7))
-                .child(format!("{} theme", theme.name)),
+                .id("code-legend-dashed")
+                .role(gpui_kit::Role::ListItem)
+                .aria_label(DASHED_LEGEND)
+                .text_color(theme.secondary)
+                .child(format!("– – {DASHED_LEGEND}"))
+                .test_support(),
         )
     }
 
     pub(super) fn code_preview_card(&self, theme: &gpui_omarchy::Theme) -> impl IntoElement + use<> {
-        let card = div()
-            .id("graph-preview")
-            .absolute()
-            .right(px(12.))
-            .bottom(px(12.))
-            .w(px(360.))
-            .max_h(px(160.))
-            .overflow_y_scroll()
-            .p_3()
-            .rounded(px(10.))
-            .text_xs();
-        let Some(peek) = self.peek.clone() else {
-            let hint = "Click a file to focus · Inspect symbols drills down · click a symbol to focus it · / filters";
-            return card
-                .text_color(theme.secondary.opacity(0.8))
-                .child(div().id("code-preview-hint").aria_label(hint).child(hint).test_support());
-        };
-        let (path, text) = (peek.0.as_str(), peek.1.as_str());
-        let name = crate::view::label_stem(path);
-        card.bg(theme.surface.opacity(0.92))
-            .border_1()
-            .border_color(theme.border)
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .id("code-preview-name")
-                    .aria_label(name.clone())
-                    .text_sm()
-                    .text_color(theme.bright)
-                    .truncate()
-                    .child(name)
-                    .test_support(),
-            )
-            .child(
-                div()
-                    .id("code-preview-path")
-                    .aria_label(path)
-                    .text_color(theme.secondary)
-                    .truncate()
-                    .child(path.to_string())
-                    .test_support(),
-            )
-            .child(
-                div()
-                    .id("code-preview-text")
-                    .aria_label(text)
-                    .mt_1()
-                    .line_clamp(5)
-                    .text_color(theme.foreground)
-                    .child(text.to_string())
-                    .test_support(),
-            )
+        let card = preview_frame();
+        match self.peek.clone() {
+            Some((path, text)) => preview_detail(card, &path, &text, theme),
+            None => preview_hint(card, theme),
+        }
     }
+}
+
+fn preview_frame() -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id("graph-preview")
+        .absolute()
+        .right(px(12.))
+        .bottom(px(12.))
+        .w(px(360.))
+        .max_h(px(160.))
+        .overflow_y_scroll()
+        .p_3()
+        .rounded(px(10.))
+        .text_xs()
+}
+
+fn preview_hint(
+    card: gpui_kit::Stateful<gpui_kit::Div>,
+    theme: &gpui_omarchy::Theme,
+) -> gpui_kit::AnyElement {
+    let hint = "Click a file to focus · Inspect symbols drills down · click a symbol to focus it · / filters";
+    card.text_color(theme.secondary.opacity(0.8))
+        .child(div().id("code-preview-hint").aria_label(hint).child(hint).test_support())
+        .into_any_element()
+}
+
+fn preview_detail(
+    card: gpui_kit::Stateful<gpui_kit::Div>,
+    path: &str,
+    text: &str,
+    theme: &gpui_omarchy::Theme,
+) -> gpui_kit::AnyElement {
+    let name = crate::view::label_stem(path);
+    card.bg(theme.surface.opacity(0.92))
+        .border_1()
+        .border_color(theme.border)
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(preview_name(name, theme))
+        .child(preview_path(path, theme))
+        .child(preview_text(text, theme))
+        .into_any_element()
+}
+
+fn preview_name(name: String, theme: &gpui_omarchy::Theme) -> gpui_kit::AnyElement {
+    div()
+        .id("code-preview-name")
+        .aria_label(name.clone())
+        .text_sm()
+        .text_color(theme.bright)
+        .truncate()
+        .child(name)
+        .test_support()
+        .into_any_element()
+}
+
+fn preview_path(path: &str, theme: &gpui_omarchy::Theme) -> gpui_kit::AnyElement {
+    div()
+        .id("code-preview-path")
+        .aria_label(path.to_string())
+        .text_color(theme.secondary)
+        .truncate()
+        .child(path.to_string())
+        .test_support()
+        .into_any_element()
+}
+
+fn preview_text(text: &str, theme: &gpui_omarchy::Theme) -> gpui_kit::AnyElement {
+    div()
+        .id("code-preview-text")
+        .aria_label(text.to_string())
+        .mt_1()
+        .line_clamp(5)
+        .text_color(theme.foreground)
+        .child(text.to_string())
+        .test_support()
+        .into_any_element()
 }

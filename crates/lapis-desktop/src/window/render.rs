@@ -558,6 +558,9 @@ mod tone_tests {
     use super::tone_colour;
     use crate::code_view::StatusTone;
 
+    /// # Panics
+    ///
+    /// Panics when a status tone returns a different theme colour.
     #[test]
     fn status_tones_use_the_theme_colours() {
         let theme = gpui_omarchy::Theme::tokyo_night();
