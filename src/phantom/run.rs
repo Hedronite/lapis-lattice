@@ -56,7 +56,7 @@ thread_local! {
 }
 
 /// How long one call may run before the child is killed.
-pub const TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a code-graph call may run before the child is killed.
 pub const GRAPH_TIMEOUT: Duration = Duration::from_secs(15);
 /// Bytes read from the child's stdout; an envelope is far smaller.
@@ -64,7 +64,7 @@ pub const STDOUT_CAP: usize = 1 << 20;
 /// Bytes read from a code-graph call's stdout (8 MiB).
 pub const GRAPH_STDOUT_CAP: usize = 8 << 20;
 /// Bytes read from the child's stderr, which only feeds an error's last line.
-pub const STDERR_CAP: usize = 64 << 10;
+pub(crate) const STDERR_CAP: usize = 64 << 10;
 
 /// The settings a `phantom-fractal` child reads itself, so they pass. The
 /// `PHANTOM_*` prefix is deliberately not allowlisted: a token named
@@ -126,7 +126,7 @@ fn tail(stderr: &str) -> String {
 }
 
 /// G0c: the checks [`run`] makes immediately before spawn.
-pub fn recheck(path: &Path) -> Result<(), RunError> {
+pub(crate) fn recheck(path: &Path) -> Result<(), RunError> {
     let fail = |reason| Err(RunError::Recheck { path: path.to_path_buf(), reason });
     if !path.is_absolute() {
         return fail("not an absolute path");

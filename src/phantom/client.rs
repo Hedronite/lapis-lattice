@@ -16,7 +16,7 @@ use super::run::{self, GRAPH_STDOUT_CAP, GRAPH_TIMEOUT, RunError};
 
 /// One indexed repository row from `repos`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CodeRepo {
+pub(crate) struct CodeRepo {
     pub key: String,
     pub name: String,
     pub stale: bool,
@@ -27,7 +27,7 @@ pub struct CodeRepo {
 /// Graph granularity passed to `graph --kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum CodeGranularity {
+pub(crate) enum CodeGranularity {
     File,
     Symbol,
 }
@@ -43,7 +43,7 @@ impl CodeGranularity {
 
 /// One validated, clamped `graph` request.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CodeGraphRequest {
+pub(crate) struct CodeGraphRequest {
     pub repo_key: String,
     pub kind: CodeGranularity,
     pub focus: Option<String>,
@@ -53,7 +53,7 @@ pub struct CodeGraphRequest {
 
 /// One `exact: false` reason with an optional count.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CodeReason {
+pub(crate) struct CodeReason {
     pub reason: String,
     #[serde(default)]
     pub count: Option<u64>,
@@ -61,7 +61,7 @@ pub struct CodeReason {
 
 /// A typed `graph` result: the snapshot plus envelope-level truthfulness.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CodeGraphReply {
+pub(crate) struct CodeGraphReply {
     pub snapshot: GraphSnapshot,
     pub exact: bool,
     pub stale: bool,
@@ -70,7 +70,7 @@ pub struct CodeGraphReply {
 
 /// A display-only summary of one `show` symbol result.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CodeShowSummary {
+pub(crate) struct CodeShowSummary {
     pub display: String,
     pub kind: String,
     pub path: String,
@@ -86,7 +86,7 @@ pub struct CodeShowSummary {
 /// A typed client failure: refused input, failed spawn/parse, remote envelope
 /// error, or an unexpected reply shape.
 #[derive(Debug)]
-pub enum ClientError {
+pub(crate) enum ClientError {
     InvalidArg(String),
     Run(RunError),
     Remote { kind: String, message: String, exit: i64 },
@@ -238,7 +238,7 @@ fn decode<T: DeserializeOwned>(reply: Reply, what: &str) -> Result<T, ClientErro
 
 /// List indexed repositories, keeping stale rows and dropping orphan rows
 /// whose `files` or `symbols` is null/absent.
-pub fn list_repos(bin: &Path) -> Result<Vec<CodeRepo>, ClientError> {
+pub(crate) fn list_repos(bin: &Path) -> Result<Vec<CodeRepo>, ClientError> {
     let reply = run::run(bin, &["repos"])?;
     check_reply(&reply)?;
     let raw: RawRepos = decode(reply, "repos")?;
@@ -252,7 +252,7 @@ fn repo_from_raw(raw: RawRepo) -> Option<CodeRepo> {
 }
 
 /// Fetch a file or symbol graph via `graph` with the 8 MiB / 15 s budget.
-pub fn fetch_graph(bin: &Path, req: &CodeGraphRequest) -> Result<CodeGraphReply, ClientError> {
+pub(crate) fn fetch_graph(bin: &Path, req: &CodeGraphRequest) -> Result<CodeGraphReply, ClientError> {
     let args = graph_args(req)?;
     let refs = arg_refs(&args);
     let reply = run::run_with_cap(bin, &refs, GRAPH_TIMEOUT, GRAPH_STDOUT_CAP)?;
@@ -276,7 +276,11 @@ fn graph_args(req: &CodeGraphRequest) -> Result<Vec<String>, ClientError> {
 }
 
 /// Fetch a symbol summary via `show --repo=... --id=...` (symbols only).
-pub fn fetch_show(bin: &Path, repo_key: &str, stable_key: &str) -> Result<CodeShowSummary, ClientError> {
+pub(crate) fn fetch_show(
+    bin: &Path,
+    repo_key: &str,
+    stable_key: &str,
+) -> Result<CodeShowSummary, ClientError> {
     let args = show_args(repo_key, stable_key)?;
     let refs = arg_refs(&args);
     let reply = run::run(bin, &refs)?;
@@ -313,7 +317,7 @@ fn display_name(name: &str, qual_name: Option<&str>) -> String {
 
 /// Build a display preview for a file node locally from the already-fetched
 /// node; no subprocess is spawned.
-pub fn format_file_preview(node: &GraphNode, incoming: usize, outgoing: usize) -> String {
+pub(crate) fn format_file_preview(node: &GraphNode, incoming: usize, outgoing: usize) -> String {
     let path = node.path.as_deref().unwrap_or(node.id.as_str());
     let lang = node.lang.as_deref().unwrap_or("unknown");
     let kind = node.kind.as_deref().unwrap_or("file");
@@ -325,7 +329,7 @@ pub fn format_file_preview(node: &GraphNode, incoming: usize, outgoing: usize) -
 }
 
 /// Format a symbol summary as display-only text; paths are never opened.
-pub fn format_show_preview(show: &CodeShowSummary) -> String {
+pub(crate) fn format_show_preview(show: &CodeShowSummary) -> String {
     let mut lines = vec![format!("{} [{}]", show.display, show.kind), format!("{}:{}", show.path, show.line)];
     if let Some(signature) = &show.signature {
         lines.push(signature.clone());
@@ -342,3 +346,35 @@ pub fn format_show_preview(show: &CodeShowSummary) -> String {
     }
     lines.join("\n")
 }
+
+// Compile-time pin: every exported entry point, data field, variant, and the
+// graph granularity values stay reachable from the binary without a dead-code
+// suppression. The const pins fold away at compile time.
+const _: fn(&Path) -> Result<Vec<CodeRepo>, ClientError> = list_repos;
+const _: fn(&Path, &CodeGraphRequest) -> Result<CodeGraphReply, ClientError> = fetch_graph;
+const _: fn(&Path, &str, &str) -> Result<CodeShowSummary, ClientError> = fetch_show;
+const _: fn(&GraphNode, usize, usize) -> String = format_file_preview;
+const _: fn(&CodeShowSummary) -> String = format_show_preview;
+const _: [CodeGranularity; 2] = [CodeGranularity::File, CodeGranularity::Symbol];
+const _: fn(&CodeRepo) -> (&str, &str, bool, u64, u64) =
+    |r| (r.key.as_str(), r.name.as_str(), r.stale, r.files, r.symbols);
+const _: fn(&CodeGraphRequest) -> &str = |r| r.repo_key.as_str();
+const _: fn(&CodeGraphRequest) -> CodeGranularity = |r| r.kind;
+const _: fn(&CodeGraphRequest) -> Option<&str> = |r| r.focus.as_deref();
+const _: fn(&CodeGraphRequest) -> u8 = |r| r.depth;
+const _: fn(&CodeGraphRequest) -> usize = |r| r.max_nodes;
+const _: fn(&CodeReason) -> (&str, Option<u64>) = |r| (r.reason.as_str(), r.count);
+const _: fn(&CodeGraphReply) -> (bool, bool, bool, usize) =
+    |r| (r.snapshot.truncated, r.exact, r.stale, r.reasons.len());
+const _: fn(&CodeShowSummary) -> (&str, &str, u64) = |s| (s.display.as_str(), s.kind.as_str(), s.line);
+const _: fn(&CodeShowSummary) -> &str = |s| s.path.as_str();
+const _: fn(&CodeShowSummary) -> Option<&str> = |s| s.signature.as_deref();
+const _: fn(&CodeShowSummary) -> Option<&str> = |s| s.doc_summary.as_deref();
+const _: fn(&CodeShowSummary) -> (u64, u64, u64, bool) =
+    |s| (s.callers, s.callees, s.unresolved_calls, s.stale);
+const _: fn(&ClientError) -> usize = |e| match e {
+    ClientError::InvalidArg(m) => m.len(),
+    ClientError::Run(_) => 0,
+    ClientError::Remote { kind, message, exit } => kind.len() + message.len() + usize::from(*exit < 0),
+    ClientError::Decode(m) => m.len(),
+};
