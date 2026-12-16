@@ -1,5 +1,15 @@
 use super::*;
 use clap::Parser;
+#[cfg(unix)]
+use std::sync::{Mutex, MutexGuard};
+
+/// Writing a stub while another thread forks can leave it busy (ETXTBSY) on
+/// Linux. Tests that write stubs or spawn hold this lock.
+#[cfg(unix)]
+fn serial() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 #[test]
 fn bundle_defaults_preserve_explicit_cli_commands() {
     let app = Path::new("/Applications/Lapis.app/Contents/MacOS/lapis");
@@ -342,8 +352,9 @@ async fn code_service_reports_absent_phantom_without_spawning() {
 #[cfg(unix)]
 #[tokio::test]
 async fn code_service_maps_fixture_replies() {
-    let (root, service) = fixture_with_phantom(Some(fixture_script()));
     let result = tokio::task::spawn_blocking(move || {
+        let _serial = serial();
+        let (root, service) = fixture_with_phantom(Some(fixture_script()));
         let repos = service.code_repos().unwrap();
         assert_eq!(repos.len(), 3);
         assert!(repos.first().is_some_and(|repo| {
@@ -375,17 +386,18 @@ async fn code_service_maps_fixture_replies() {
                 ("trait_dispatch", "Trait dispatch is heuristic", None),
             ]
         );
+        std::fs::remove_dir_all(root).unwrap();
     })
     .await;
-    std::fs::remove_dir_all(root).unwrap();
     result.unwrap();
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn code_service_formats_symbol_preview() {
-    let (root, service) = fixture_with_phantom(Some(fixture_script()));
     let result = tokio::task::spawn_blocking(move || {
+        let _serial = serial();
+        let (root, service) = fixture_with_phantom(Some(fixture_script()));
         let symbols = service
             .code_graph(&CodeGraphRequest {
                 repo: "demo-rust-01234567".into(),
@@ -402,9 +414,9 @@ async fn code_service_formats_symbol_preview() {
         assert!(preview.contains("crates/core/src/lib.rs:42"), "{preview}");
         assert!(preview.contains("callers: 3 callees: 5 unresolved: 2"), "{preview}");
         assert!(preview.ends_with("stale"), "{preview}");
+        std::fs::remove_dir_all(root).unwrap();
     })
     .await;
-    std::fs::remove_dir_all(root).unwrap();
     result.unwrap();
 }
 
@@ -450,12 +462,13 @@ fn code_service_reason_messages_and_requests_are_human_readable() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn code_service_maps_remote_and_decode_errors() {
-    let (root, mut service) = fixture_with_phantom(Some(phantom_stub(
-        "error",
-        "printf '%s' '{\"ok\":false,\"data\":null,\"error\":{\"kind\":\"no_index\",\"message\":\"no index\",\"exit\":2},\"schema\":1}'",
-    )));
+async fn code_service_maps_remote_errors() {
     let result = tokio::task::spawn_blocking(move || {
+        let _serial = serial();
+        let (root, service) = fixture_with_phantom(Some(phantom_stub(
+            "error",
+            "printf '%s' '{\"ok\":false,\"data\":null,\"error\":{\"kind\":\"no_index\",\"message\":\"no index\",\"exit\":2},\"schema\":1}'",
+        )));
         assert_eq!(service.code_repos().unwrap_err(), "Phantom no_index (exit 2): no index");
         let request = CodeGraphRequest {
             repo: "demo-rust-01234567".into(),
@@ -469,6 +482,25 @@ async fn code_service_maps_remote_and_decode_errors() {
             service.code_preview("demo-rust-01234567", "id").unwrap_err(),
             "Phantom no_index (exit 2): no index"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    })
+    .await;
+    result.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn code_service_maps_decode_errors() {
+    let result = tokio::task::spawn_blocking(move || {
+        let _serial = serial();
+        let (root, mut service) = fixture_with_phantom(None);
+        let request = CodeGraphRequest {
+            repo: "demo-rust-01234567".into(),
+            granularity: CodeGranularity::Files,
+            focus: None,
+            depth: None,
+            max_nodes: 2000,
+        };
         service.phantom_binary = Some(phantom_stub(
             "malformed",
             "printf '%s' '{\"ok\":true,\"data\":{\"repos\":{}},\"error\":null,\"schema\":1}'",
@@ -487,9 +519,9 @@ async fn code_service_maps_remote_and_decode_errors() {
         ));
         let err = service.code_preview("demo-rust-01234567", "id").unwrap_err();
         assert!(err.starts_with("could not decode Phantom reply:"), "{err}");
+        std::fs::remove_dir_all(root).unwrap();
     })
     .await;
-    std::fs::remove_dir_all(root).unwrap();
     result.unwrap();
 }
 
