@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Live code graph (A2 + A3 Desktop)
+
+- Bumped `PHANTOM_PIN` to `v0.4.0` (`a7be9b72`), adding the typed Phantom client (`repos`/`graph`/`show` with `8 MiB`/`15s` cap and `--flag=value` validation).
+- Added the `WorkspaceServices` bridge, `CodeLang::TypeScript` 4th hue, and the live GPUI `Notes`/`Code` graph view with `Files`/`Symbols` drill-down, local file + off-thread symbol previews, honest `stale`/`exact`/`reasons`/`2,000`-node cap HUD, Lua `graph_view` parity, and strict vault memory/pin isolation.
+
 ### Lua plugins (L1)
 
 - `lapis plugin list` and `lapis plugin check [<path>]`, both with `--json`, discover plugins only in `<config dir>/lapis/plugins/*.luau`. The vault is never a plugin source, and a symlink that resolves outside the plugins directory is refused.
