@@ -34,7 +34,7 @@ No hosted notes service. Files are the source of truth.
 | **CLI** | scripts and agents | `lapis --json` |
 | **Skill** | coding agents (default) | `.agents/skills/lapis/` over `lapis --json` |
 | **MCP** | harnesses that defer tool schemas, or have no shell | `lapis mcp` over stdio |
-| **Desktop** | Linux / Omarchy | `lapis desktop` — off in the default CLI asset. The Linux desktop asset paints hop-1/hop-2 (gpui-omarchy). |
+| **Desktop** | macOS (Apple Silicon) / Linux (Omarchy) | `lapis desktop` — off in the default CLI asset; GPUI workspace with the vault graph and live Phantom Code Graph (gpui-omarchy). |
 
 ## Agent use: skills + CLI first, MCP still shipped
 
@@ -152,6 +152,12 @@ lapis --vault ~/Notes --json search welcome --rerank-jev
 lapis --vault ~/Notes --json list
 lapis --vault ~/Notes doctor
 ```
+
+## Desktop and Phantom integration
+
+`lapis desktop` (built with `--features desktop`; off in the default CLI asset) opens the GPUI workspace. The graph view carries a `Notes` / `Code` source toggle in its toolbar: `Notes` stays the default vault graph, and `Code` loads the live code graph from a local `phantom-fractal` `v0.4.0` (`PHANTOM_PIN` `a7be9b72`) subprocess. Discovery accepts only an executable named `phantom-fractal` — from an absolute `$LAPIS_PHANTOM_BINARY` when set, otherwise `PATH` — never `fract`; Lapis talks to it directly with zero daemon and no Phantom database access. Probe and non-graph calls are capped at `1 MiB` / `5s`, while `graph` calls use an `8 MiB` / `15s` cap; each call runs `phantom-fractal --json` once with an allowlisted child environment. If Phantom is absent, `lapis desktop --check` prints `Phantom not found` and exits 0, and the desktop shows a graceful `Phantom not found` status card instead of a modal or crash.
+
+In `Code` mode the toolbar provides a repo selector with a `[stale]` marker, a `Files` / `Symbols` granularity toggle, and focus `Depth 1..5` plus `Clear focus` controls. Clicking or pressing Enter on a `Files` node focuses it with `--kind=file --focus=<path> --depth=N`; `Inspect symbols` drills into that file with a client-side filter over a `2,000`-node symbol snapshot, keeping the file's symbols and their 1-hop neighbours with an honest truncation banner when capped. In `Symbols` mode, selecting a symbol focuses it server-side with `--kind=symbol --focus=<stable_key> --depth=N`. The preview card builds a file preview locally from the `GraphNode` and incident edges with zero subprocess spawn, while symbol previews run off-thread through `show --id=<stable_key>`. The honest HUD surfaces `stale`, `exact: false` / `inexact`, `reasons` with optional counts, and `truncated` / `2,000`-node cap notices; the legend shows language colour swatches for Rust, Go, TypeScript and Other plus a dashed key for inexact/heuristic edges. Both `Notes` and `Code` snapshots pass through the same Lua `graph_view` pipeline. Absent Phantom, an empty repository registry and graph errors render status cards with refresh guidance.
 
 ## In-place edit
 
@@ -299,7 +305,7 @@ Both crates bundle C (SQLite and sqlite-vec). For iOS, set `IPHONEOS_DEPLOYMENT_
 | Tasks, dailies, templates (`note`, `daily`, `weekly`, `monthly`, `adr`) | Hop-2 ego and `tree-retrieve` on the embedded default (honest HTTP-required) |
 | HTML and YAML as first-class kinds | Dummy / fallback embeddings (will not ship) |
 | TUI Omarchy live-follow (`colors.toml`) | TUI palette search on the embedded default (still talks HTTP `:8080`) |
-| Linux desktop canvas: hop-1/hop-2, dashed dangling, click-to-open | Intel Mac prebuilt (`darwin-x64` is an honest refuse) |
+| Desktop canvas: vault graph and live Phantom code graph with drill-down, previews and honest HUD | Intel Mac prebuilt (`darwin-x64` is an honest refuse) |
 
 ## Status
 
