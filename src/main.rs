@@ -866,7 +866,7 @@ fn desktop(ctx: &Ctx, args: cli::DesktopArgs) -> Result<()> {
         lattice_url: ctx.lattice_url.clone(),
         seed: args.path,
         title: "Lapis".into(),
-        phantom_binary,
+        phantom_binary: phantom_binary.clone(),
         phantom_rows,
         phantom_truncated,
         graph_view,
@@ -901,7 +901,7 @@ fn desktop(ctx: &Ctx, args: cli::DesktopArgs) -> Result<()> {
         }
         return Ok(());
     }
-    lapis_desktop::run_workspace(opts, desktop_services::service(ctx)).map_err(|e| match e {
+    lapis_desktop::run_workspace(opts, desktop_services::service(ctx, phantom_binary)).map_err(|e| match e {
         lapis_desktop::DesktopError::NotBuilt(m) => LapisError::Usage(m),
         lapis_desktop::DesktopError::Runtime(m) => LapisError::Internal(m),
     })

@@ -3,10 +3,11 @@
 //! from the same paint list as the discs, so they cannot drift.
 use super::board::{Board, folder_hsla};
 use super::*;
+use gpui_kit::TestSupportExt;
 use gpui_omarchy::{IconName, icon};
 
 /// A floating panel over the board.
-fn panel(theme: &gpui_omarchy::Theme) -> gpui_kit::Div {
+pub(super) fn panel(theme: &gpui_omarchy::Theme) -> gpui_kit::Div {
     div()
         .flex()
         .items_center()
@@ -20,7 +21,7 @@ fn panel(theme: &gpui_omarchy::Theme) -> gpui_kit::Div {
 }
 
 /// A toolbar control: an optional icon and a label, gold while `on`.
-fn chip(
+pub(super) fn chip(
     id: &'static str,
     glyph: Option<IconName>,
     text: String,
@@ -31,6 +32,7 @@ fn chip(
         .id(id)
         .role(gpui_kit::Role::Button)
         .aria_label(text.clone())
+        .aria_selected(on)
         .flex()
         .items_center()
         .gap_1p5()
@@ -51,7 +53,7 @@ fn chip(
     c.child(text)
 }
 
-fn rule(theme: &gpui_omarchy::Theme) -> gpui_kit::Div {
+pub(super) fn rule(theme: &gpui_omarchy::Theme) -> gpui_kit::Div {
     div().w(px(1.)).h(px(16.)).mx_1().bg(theme.border)
 }
 
@@ -213,27 +215,7 @@ impl Render for Root {
             );
         }
 
-        let summary = if self.loading && self.unfolded {
-            format!("Laying out {} notes · {} links…", self.scene.nodes.len(), self.scene.edges.len())
-        } else if self.loading {
-            "Loading graph… Notes remain available.".to_string()
-        } else if let Some(error) = &self.error {
-            format!("Graph unavailable: {error}")
-        } else if self.scene.nodes.is_empty() {
-            "No indexed notes. Build the index from Find, then Refresh graph.".into()
-        } else if seen.nodes.is_empty() {
-            "No nodes match these filters. Reset filters to show the graph.".into()
-        } else {
-            format!(
-                "{} of {} notes · {} links{}",
-                seen.nodes.len(),
-                self.scene.nodes.len(),
-                seen.edges.len(),
-                if self.scene.truncated { " · partial snapshot" } else { "" },
-            )
-        };
-        // An unfolding graph is its own progress report; the card is for a board with nothing on it.
-        let quiet = (self.loading && !self.unfolded) || self.error.is_some() || seen.nodes.is_empty();
+        let (summary, quiet) = self.board_summary(&seen);
         drop(seen);
         if quiet {
             // The centred card carries the message; the legend stays only for groups.
@@ -241,9 +223,28 @@ impl Render for Root {
         }
         if !quiet || !self.groups.is_empty() {
             let line = if quiet { String::new() } else { summary };
-            board = board.child(self.legend(line, quiet, &theme, cx));
+            board = board.child(self.legend_for(line, quiet, &theme, cx));
         }
-        board.child(self.toolbar(&theme, cx)).child(self.preview_card(&theme))
+        board.child(self.toolbar_for(&theme, cx)).child(self.preview_card_for(&theme))
+    }
+}
+
+fn status_summary(summary: &str, theme: &gpui_omarchy::Theme) -> impl IntoElement + use<> {
+    div()
+        .id("graph-status-summary")
+        .aria_label(summary.to_string())
+        .text_sm()
+        .text_center()
+        .text_color(theme.secondary)
+        .child(summary.to_string())
+        .test_support()
+}
+
+fn tone_colour(tone: crate::code_view::StatusTone, theme: &gpui_omarchy::Theme) -> Hsla {
+    match tone {
+        crate::code_view::StatusTone::Accent => theme.accent,
+        crate::code_view::StatusTone::Danger => theme.danger,
+        crate::code_view::StatusTone::Secondary => theme.secondary,
     }
 }
 
@@ -258,7 +259,11 @@ impl Lit for gpui_kit::Div {
 }
 
 impl Root {
-    fn toolbar(&self, theme: &gpui_omarchy::Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn toolbar(
+        &self,
+        theme: &gpui_omarchy::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let layout = match self.layout {
             Layout::Global => "Whole vault".to_string(),
             Layout::Local => "Local".to_string(),
@@ -274,7 +279,11 @@ impl Root {
         let domain = format!("Domain: {}", self.filters.domain.clone().unwrap_or_else(|| "all".into()));
         let zoom = format!("{:.0}%", self.camera.zoom / self.fit_zoom.max(f32::EPSILON) * 100.0);
 
+        let [source_notes, source_code] = self.source_chips(theme, cx);
         let mut left = panel(theme)
+            .child(source_notes)
+            .child(source_code)
+            .child(rule(theme))
             .child(
                 chip("f-query", Some(IconName::Search), query, self.typing, theme)
                     .min_w(px(150.))
@@ -389,7 +398,7 @@ impl Root {
     }
 
     /// Folder colours, colour groups and the counts, in the lower left.
-    fn legend(
+    pub(super) fn legend(
         &self,
         summary: String,
         quiet: bool,
@@ -468,13 +477,14 @@ impl Root {
 
     /// Loading, empty and failed boards say so in the middle, where the graph would be.
     fn status_card(&self, summary: &str, theme: &gpui_omarchy::Theme) -> impl IntoElement + use<> {
-        let (title, tone) = if self.loading {
-            ("Laying out the graph", theme.accent)
-        } else if self.error.is_some() {
-            ("The graph is unavailable", theme.danger)
-        } else {
-            ("Nothing to show", theme.secondary)
-        };
+        let (title, tone) = crate::code_view::status_card_title(
+            self.source,
+            self.loading,
+            self.error.is_some(),
+            &self.code,
+            self.scene.nodes.is_empty(),
+        );
+        let tone = tone_colour(tone, theme);
         div().absolute().inset_0().flex().items_center().justify_center().child(
             div()
                 .max_w(px(440.))
@@ -491,18 +501,21 @@ impl Root {
                 .shadow_lg()
                 .child(
                     div()
+                        .id("graph-status-title")
+                        .aria_label(title)
                         .font_family(crate::theme::SERIF)
                         .text_size(px(22.))
                         .text_color(theme.bright)
-                        .child(title),
+                        .child(title)
+                        .test_support(),
                 )
                 .child(div().size(px(6.)).rounded(px(3.)).bg(tone))
-                .child(div().text_sm().text_center().text_color(theme.secondary).child(summary.to_string())),
+                .child(status_summary(summary, theme)),
         )
     }
 
     /// The hovered or selected note, or how to drive the board, in the lower right.
-    fn preview_card(&self, theme: &gpui_omarchy::Theme) -> impl IntoElement + use<> {
+    pub(super) fn preview_card(&self, theme: &gpui_omarchy::Theme) -> impl IntoElement + use<> {
         let card = div()
             .id("graph-preview")
             .absolute()
@@ -537,5 +550,22 @@ impl Root {
             )
             .child(div().text_color(theme.secondary).truncate().child(path.to_string()))
             .child(div().mt_1().line_clamp(5).text_color(theme.foreground).child(text.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tone_tests {
+    use super::tone_colour;
+    use crate::code_view::StatusTone;
+
+    /// # Panics
+    ///
+    /// Panics when a status tone returns a different theme colour.
+    #[test]
+    fn status_tones_use_the_theme_colours() {
+        let theme = gpui_omarchy::Theme::tokyo_night();
+        assert_eq!(tone_colour(StatusTone::Accent, &theme), theme.accent);
+        assert_eq!(tone_colour(StatusTone::Danger, &theme), theme.danger);
+        assert_eq!(tone_colour(StatusTone::Secondary, &theme), theme.secondary);
     }
 }

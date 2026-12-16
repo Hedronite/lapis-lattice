@@ -16,6 +16,11 @@ impl Root {
         Self {
             vault,
             services,
+            source: GraphSource::Notes,
+            code: CodeState::default(),
+            notes_stale: false,
+            vault_pins: BTreeMap::new(),
+            code_pins: BTreeMap::new(),
             graph_view,
             seed,
             snapshot: None,
@@ -98,12 +103,20 @@ impl Root {
         cx.notify();
     }
     pub(crate) fn invalidate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source == GraphSource::Code {
+            self.notes_stale = true;
+            return;
+        }
         self.snapshot = None;
         if self.visible {
             self.reload(window, cx);
         }
     }
     pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source == GraphSource::Code {
+            self.reload_code(window, cx);
+            return;
+        }
         self.load_epoch += 1;
         let epoch = self.load_epoch;
         self.loading = true;
@@ -211,6 +224,10 @@ impl Root {
         cx.notify();
     }
     pub(super) fn preview(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source == GraphSource::Code {
+            self.preview_code(id, window, cx);
+            return;
+        }
         self.preview_epoch += 1;
         let epoch = self.preview_epoch;
         self.peek = None;
@@ -247,6 +264,10 @@ impl Root {
         .detach();
     }
     pub(crate) fn open_note(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source == GraphSource::Code {
+            self.activate_code(id, window, cx);
+            return;
+        }
         if self.loading || self.error.is_some() {
             return;
         }
