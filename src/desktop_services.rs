@@ -2,7 +2,8 @@
 
 use crate::{hal, notes, ops, safe_file, tasks, templates, write};
 use lapis_desktop::services::{
-    Document, FileEntry, FileKind, Period, SearchPage, TaskRow, TemplateInfo, WorkspaceServices,
+    CodeGranularity, CodeGraphReply, CodeGraphRequest, CodeReason, CodeRepo, Document, FileEntry, FileKind,
+    Period, SearchPage, TaskRow, TemplateInfo, WorkspaceServices,
 };
 use notify::{RecursiveMode, Watcher};
 use std::{
@@ -23,13 +24,14 @@ pub fn default_surface(mut cli: crate::cli::Cli, exe: &Path) -> crate::cli::Cli 
     cli
 }
 
-pub fn service(ctx: &ops::Ctx) -> Arc<dyn WorkspaceServices> {
+pub fn service(ctx: &ops::Ctx, phantom_binary: Option<PathBuf>) -> Arc<dyn WorkspaceServices> {
     Arc::new(Service {
         ctx: ctx.clone(),
         runtime: tokio::runtime::Handle::current(),
         pdf_gate: std::sync::Mutex::new(()),
         watcher: std::sync::Mutex::new(None),
         changes: Arc::new(std::sync::Mutex::new(Vec::new())),
+        phantom_binary,
     })
 }
 
@@ -40,6 +42,7 @@ struct Service {
     /// Started on the first `changed_paths` call, so CLI use never watches anything.
     watcher: std::sync::Mutex<Option<notify::RecommendedWatcher>>,
     changes: Arc<std::sync::Mutex<Vec<String>>>,
+    phantom_binary: Option<PathBuf>,
 }
 
 impl Service {
@@ -95,6 +98,10 @@ impl Service {
         message
     }
 
+    fn phantom(&self) -> Result<&Path, String> {
+        self.phantom_binary.as_deref().ok_or_else(|| lapis_desktop::PHANTOM_NOT_FOUND.to_string())
+    }
+
     fn contained(&self, rel: &str) -> Result<PathBuf, String> {
         let root = self.ctx.vault.root.canonicalize().map_err(|e| e.to_string())?;
         let path = if rel.is_empty() {
@@ -108,6 +115,61 @@ impl Service {
             return Err(format!("{rel}: target is outside the workspace"));
         }
         Ok(path)
+    }
+}
+
+fn repo_lang(row: &crate::phantom::client::CodeRepo) -> String {
+    let name = format!("{} {}", row.name.to_ascii_lowercase(), row.key.to_ascii_lowercase());
+    let tokens: Vec<&str> =
+        name.split(|c: char| !c.is_ascii_alphanumeric()).filter(|s| !s.is_empty()).collect();
+    if tokens.iter().any(|t| *t == "rust" || *t == "rs") {
+        "rust".into()
+    } else if tokens.contains(&"go") {
+        "go".into()
+    } else if tokens.iter().any(|t| matches!(*t, "ts" | "typescript" | "tsx" | "js" | "javascript")) {
+        "ts".into()
+    } else {
+        "other".into()
+    }
+}
+
+fn repo_row(row: crate::phantom::client::CodeRepo) -> CodeRepo {
+    CodeRepo {
+        lang: repo_lang(&row),
+        key: row.key,
+        name: row.name,
+        files: row.files,
+        symbols: row.symbols,
+        stale: row.stale,
+    }
+}
+
+fn reason_message(code: &str) -> String {
+    match code {
+        "unresolved_refs" => "Unresolved references".into(),
+        "trait_dispatch" => "Trait dispatch is heuristic".into(),
+        "truncated" => "Snapshot was capped".into(),
+        "typescript_dynamic_import" => "TypeScript dynamic imports".into(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn reason_row(reason: crate::phantom::client::CodeReason) -> CodeReason {
+    let message = reason_message(&reason.reason);
+    CodeReason { code: reason.reason, message, count: reason.count }
+}
+
+fn client_request(request: &CodeGraphRequest) -> crate::phantom::client::CodeGraphRequest {
+    crate::phantom::client::CodeGraphRequest {
+        repo_key: request.repo.clone(),
+        kind: if matches!(request.granularity, CodeGranularity::Symbols) {
+            crate::phantom::client::CodeGranularity::Symbol
+        } else {
+            crate::phantom::client::CodeGranularity::File
+        },
+        focus: request.focus.clone(),
+        depth: request.depth.unwrap_or(2).clamp(1, 5) as u8,
+        max_nodes: request.max_nodes.clamp(1, 2000) as usize,
     }
 }
 
@@ -312,6 +374,30 @@ impl WorkspaceServices for Service {
             if notes::kind_of(path) == notes::Kind::Markdown { hal::raw_parts(&text).1 } else { &text };
         Ok(body.chars().take(600).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "))
     }
+    fn code_repos(&self) -> Result<Vec<CodeRepo>, String> {
+        let bin = self.phantom()?;
+        let rows = crate::phantom::client::list_repos(bin).map_err(|e| e.to_string())?;
+        Ok(rows.into_iter().map(repo_row).collect())
+    }
+
+    fn code_graph(&self, request: &CodeGraphRequest) -> Result<CodeGraphReply, String> {
+        let bin = self.phantom()?;
+        let reply =
+            crate::phantom::client::fetch_graph(bin, &client_request(request)).map_err(|e| e.to_string())?;
+        Ok(CodeGraphReply {
+            snapshot: reply.snapshot,
+            exact: reply.exact,
+            stale: reply.stale,
+            reasons: reply.reasons.into_iter().map(reason_row).collect(),
+        })
+    }
+
+    fn code_preview(&self, repo: &str, symbol_id: &str) -> Result<String, String> {
+        let bin = self.phantom()?;
+        let show = crate::phantom::client::fetch_show(bin, repo, symbol_id).map_err(|e| e.to_string())?;
+        Ok(crate::phantom::client::format_show_preview(&show))
+    }
+
     fn tree(&self, path: &str) -> Result<lapis_desktop::services::ContextTree, String> {
         self.runtime.block_on(async {
             let tree = self
@@ -519,247 +605,5 @@ impl Service {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::Parser;
-    #[test]
-    fn bundle_defaults_preserve_explicit_cli_commands() {
-        let app = Path::new("/Applications/Lapis.app/Contents/MacOS/lapis");
-        let explicit = default_surface(crate::cli::Cli::try_parse_from(["lapis", "tui"]).unwrap(), app);
-        assert!(matches!(explicit.command(), crate::cli::Command::Tui));
-        let ordinary = default_surface(
-            crate::cli::Cli::try_parse_from(["lapis"]).unwrap(),
-            Path::new("/usr/local/bin/lapis"),
-        );
-        assert!(matches!(ordinary.command(), crate::cli::Command::Tui));
-        let bundled = default_surface(crate::cli::Cli::try_parse_from(["lapis"]).unwrap(), app);
-        assert_eq!(
-            matches!(bundled.command(), crate::cli::Command::Desktop(_)),
-            cfg!(all(target_os = "macos", feature = "desktop"))
-        );
-    }
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    fn fixture() -> (PathBuf, Service) {
-        let root = std::env::temp_dir().join(format!(
-            "lapis-desktop-io-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let ctx = ops::Ctx {
-            json: false,
-            vault: crate::vault::Vault { root: root.clone(), source: "test" },
-            cfg: crate::config::Config::default(),
-            lattice_url: "http://127.0.0.1:9".into(),
-            force_http: true,
-        };
-        let service = Service {
-            ctx,
-            runtime: tokio::runtime::Handle::current(),
-            pdf_gate: std::sync::Mutex::new(()),
-            watcher: std::sync::Mutex::new(None),
-            changes: Default::default(),
-        };
-        (root, service)
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn links_resolve_inside_the_vault_and_never_through_an_escaping_symlink() {
-        let (root, service) = fixture();
-        let outside = root.with_extension("outside");
-        std::fs::create_dir_all(root.join("notes")).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(root.join("notes/plan.md"), "# Plan\n").unwrap();
-        std::fs::write(outside.join("secret.md"), "# Secret\n").unwrap();
-        std::os::unix::fs::symlink(outside.join("secret.md"), root.join("notes/secret.md")).unwrap();
-        let result = tokio::task::spawn_blocking(move || {
-            assert_eq!(service.resolve_link("notes/plan").unwrap().as_deref(), Some("notes/plan.md"));
-            assert_eq!(service.resolve_link("plan#Part").unwrap().as_deref(), Some("notes/plan.md"));
-            assert_eq!(service.resolve_link("notes/secret").unwrap(), None, "fast path refuses the escape");
-            assert_eq!(service.resolve_link("secret").unwrap(), None, "the scan's answer is checked too");
-            assert_eq!(service.resolve_link("nowhere").unwrap(), None);
-        })
-        .await;
-        std::fs::remove_dir_all(&root).unwrap();
-        std::fs::remove_dir_all(&outside).unwrap();
-        result.unwrap();
-    }
-
-    #[tokio::test]
-    async fn workflows_round_trip_on_a_temporary_vault() {
-        let (root, mut service) = fixture();
-        service.ctx.force_http = false;
-        let vault = root.clone();
-        std::fs::create_dir_all(vault.join("notes")).unwrap();
-        let result = tokio::task::spawn_blocking(move || {
-            assert!(service.templates().unwrap().iter().any(|t| t.id.starts_with("builtin.")));
-            let fresh = service.create_note("Fresh note", "", None).unwrap();
-            assert!(fresh.starts_with("inbox/") && vault.join(&fresh).is_file(), "{fresh}");
-            let inside = service.create_note("Inside", "notes", None).unwrap();
-            assert!(inside.starts_with("notes/") && vault.join(&inside).is_file(), "{inside}");
-            let daily = service.periodic(Period::Daily).unwrap();
-            assert!(daily.starts_with("Daily/") && vault.join(&daily).is_file(), "{daily}");
-            assert_eq!(service.periodic(Period::Daily).unwrap(), daily, "reopened, not recreated");
-            let captured = service.capture("captured line").unwrap();
-            assert!(std::fs::read_to_string(vault.join(&captured)).unwrap().contains("captured line"));
-            std::fs::write(vault.join("notes/Tasks.md"), "# Tasks\n\n- [ ] first task\n").unwrap();
-            let tasks = service.tasks().unwrap();
-            let task = tasks.iter().find(|t| t.content.contains("first task")).expect("task listed");
-            assert!(!task.checked);
-            assert!(service.toggle_task(&task.id).unwrap());
-            assert!(
-                std::fs::read_to_string(vault.join("notes/Tasks.md")).unwrap().contains("- [x] first task")
-            );
-            assert!(service.tags().is_ok(), "tags are reachable without a built index");
-            let trashed = service.trash("notes/Tasks.md").unwrap();
-            assert!(trashed.starts_with(".lapis/trash/"), "{trashed}");
-            assert!(!vault.join("notes/Tasks.md").exists());
-            assert!(service.trash_list().unwrap().contains(&trashed));
-            assert_eq!(service.restore(&trashed).unwrap(), "notes/Tasks.md");
-            assert!(vault.join("notes/Tasks.md").is_file());
-            // The watch starts on first use and reports a later write, never the index.
-            assert!(service.changed_paths().is_empty());
-            std::fs::write(vault.join(&inside), "# Inside\n\nchanged outside\n").unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-            let mut seen = Vec::new();
-            while std::time::Instant::now() < deadline && !seen.iter().any(|p| p == &inside) {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                seen.extend(service.changed_paths());
-            }
-            assert!(seen.iter().any(|p| p == &inside), "watcher reported {seen:?}");
-            assert!(seen.iter().all(|p| !p.starts_with(".lapis")), "{seen:?}");
-        })
-        .await;
-        std::fs::remove_dir_all(root).unwrap();
-        result.unwrap();
-    }
-
-    #[tokio::test]
-    async fn empty_index_is_distinct_and_explicit_build_enables_canonical_search() {
-        let (root, mut service) = fixture();
-        service.ctx.force_http = false;
-        std::fs::write(root.join("Needle.md"), "---\ntitle: Needle\n---\nA unique fixture note.\n").unwrap();
-        let result = tokio::task::spawn_blocking(move || {
-            let before = service.search("Needle").unwrap();
-            assert_eq!(before.indexed_documents, 0);
-            assert!(before.can_build_index);
-            assert!(before.hits.is_empty());
-            assert_eq!(service.build_index().unwrap(), 1);
-            let after = service.search("Needle").unwrap();
-            assert_eq!(after.indexed_documents, 1);
-            assert_eq!(after.hits[0].path, "Needle.md");
-        })
-        .await;
-        std::fs::remove_dir_all(root).unwrap();
-        result.unwrap();
-    }
-    #[tokio::test]
-    async fn context_uses_canonical_links_and_retains_embedded_tree_limit() {
-        let (root, mut service) = fixture();
-        service.ctx.force_http = false;
-        std::fs::write(root.join("First.md"), "[[Second]] [[Missing]]").unwrap();
-        std::fs::write(root.join("Second.md"), "Second note").unwrap();
-        let result = tokio::task::spawn_blocking(move || {
-            service.build_index().unwrap();
-            let outgoing = service.links("First.md").unwrap();
-            assert!(outgoing.iter().any(|l| l.path.as_deref() == Some("Second.md") && l.direction == "out"));
-            assert!(outgoing.iter().any(|l| l.path.is_none() && l.label.contains("Missing")));
-            let incoming = service.links("Second.md").unwrap();
-            assert!(incoming.iter().any(|l| l.path.as_deref() == Some("First.md") && l.direction == "in"));
-            let error = service.tree("First.md").unwrap_err();
-            assert!(error.contains("not implemented") && error.contains("http"), "{error}");
-        })
-        .await;
-        std::fs::remove_dir_all(root).unwrap();
-        result.unwrap();
-    }
-
-    #[tokio::test]
-    async fn graph_uses_configured_index_and_preview_is_contained_and_bounded() {
-        let (root, mut service) = fixture();
-        assert!(service.graph_snapshot().unwrap_err().contains("HTTP backend"));
-        service.ctx.force_http = false;
-        std::fs::write(root.join("First.md"), "---\ntitle: First\n---\n[[Second]] [[Missing]]").unwrap();
-        std::fs::write(root.join("Second.md"), "漢🙂".repeat(100_000)).unwrap();
-        let result = tokio::task::spawn_blocking(move || {
-            assert!(service.graph_snapshot().unwrap().nodes.is_empty());
-            service.build_index().unwrap();
-            let snapshot = service.graph_snapshot().unwrap();
-            assert_eq!(snapshot.nodes.len(), 3);
-            assert!(snapshot.nodes.iter().any(|n| n.dangling));
-            assert_eq!(snapshot.edges.len(), 2);
-            let preview = service.graph_preview("Second.md").unwrap();
-            assert_eq!(preview.chars().count(), 600);
-            assert!(preview.starts_with("漢🙂"));
-            assert_eq!(service.graph_preview("First.md").unwrap(), "[[Second]] [[Missing]]");
-            assert!(service.graph_preview("../outside.md").is_err());
-        })
-        .await;
-        std::fs::remove_dir_all(root).unwrap();
-        result.unwrap();
-    }
-
-    #[tokio::test]
-    async fn yaml_remains_text_and_stale_save_keeps_agent_version() {
-        let (root, service) = fixture();
-        let path = root.join("settings.yaml");
-        let original = "# comment\nunknown: [a, b]\ninvalid: [\n";
-        std::fs::write(&path, original).unwrap();
-        let document = service.read("settings.yaml").unwrap();
-        let edited = "# comment\nunknown: [a, b]\ninvalid: [\n  # retained\n";
-        let saved = service.save(&document, edited).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
-        std::fs::write(&path, "external agent version\n").unwrap();
-        assert!(service.save(&saved, "local version").is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "external agent version\n");
-        let copied = service.save_copy(&saved, "local version").unwrap();
-        assert!(copied.path.ends_with("(Lapis copy 1).yaml"));
-        assert_eq!(std::fs::read_to_string(root.join(&copied.path)).unwrap(), "local version");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "external agent version\n");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-    #[tokio::test]
-    async fn markdown_keeps_opaque_metadata_and_exact_body_boundary() {
-        let (root, service) = fixture();
-        let original = "---\ntitle: Test\ncustom: {keep: true}\n---\n\n# Body\n";
-        std::fs::write(root.join("Note.md"), original).unwrap();
-        let document = service.read("Note.md").unwrap();
-        assert_eq!(document.text, "\n# Body\n");
-        let returned = service.save(&document, "\n# Changed\n漢字").unwrap();
-        let saved = std::fs::read_to_string(root.join("Note.md")).unwrap();
-        assert!(saved.contains("custom: {keep: true}\n"));
-        assert!(saved.ends_with("\n# Changed\n漢字\n"));
-        assert_eq!(returned.text, "\n# Changed\n漢字");
-        assert_eq!(returned.properties, service.read("Note.md").unwrap().properties);
-        assert!(returned.properties.get("updated").is_some());
-        let copied = service.save_copy(&returned, "copy body").unwrap();
-        assert_eq!(copied.text, "copy body");
-        assert_eq!(copied.properties, service.read(&copied.path).unwrap().properties);
-        assert!(service.read("../outside.md").is_err());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn directory_does_not_enter_links_outside_workspace() {
-        let (root, service) = fixture();
-        std::os::unix::fs::symlink(std::env::temp_dir(), root.join("outside")).unwrap();
-        assert!(service.directory("outside").is_err());
-        assert!(service.directory("").unwrap().is_empty());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn directory_skips_links_back_to_an_enclosing_folder() {
-        let (root, service) = fixture();
-        std::fs::create_dir_all(root.join("notes/deep")).unwrap();
-        std::fs::write(root.join("notes/deep/a.md"), "# A\n").unwrap();
-        std::os::unix::fs::symlink(root.join("notes"), root.join("notes/deep/up")).unwrap();
-        std::os::unix::fs::symlink(root.join("notes/deep"), root.join("notes/deep/again")).unwrap();
-        let names: Vec<String> =
-            service.directory("notes/deep").unwrap().into_iter().map(|e| e.name).collect();
-        assert_eq!(names, ["a.md"]);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
+#[path = "desktop_services_tests.rs"]
+mod tests;

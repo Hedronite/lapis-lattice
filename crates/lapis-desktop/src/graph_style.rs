@@ -66,6 +66,8 @@ pub const FOLDER_HUES: [f32; FOLDER_COLOURS] = [0.47, 0.37, 0.61, 0.19, 0.84, 0.
 pub enum CodeLang {
     Rust,
     Go,
+    /// TypeScript or JavaScript.
+    TypeScript,
     Other,
 }
 
@@ -79,16 +81,18 @@ pub enum ColourKey {
     Code { lang: CodeLang, file: bool },
 }
 
-/// Code hue offsets, in turns from the theme's accent, for rust, go and
-/// everything else. They sit between the folder hues (0.03, 0.19, 0.37, 0.47,
-/// 0.61, 0.84) so a board that draws notes and code keeps the two apart.
-pub const CODE_HUES: [f32; 3] = [0.11, 0.28, 0.70];
+/// Code hue offsets, in turns from the theme's accent, for rust, go,
+/// TypeScript and everything else. They sit between the folder hues (0.03,
+/// 0.19, 0.37, 0.47, 0.61, 0.84) so a board that draws notes and code keeps
+/// the two apart.
+pub const CODE_HUES: [f32; 4] = [0.11, 0.28, 0.54, 0.70];
 
 /// The language a code node is written in.
 pub fn code_lang(lang: &str) -> CodeLang {
     match lang {
         "rust" => CodeLang::Rust,
         "go" => CodeLang::Go,
+        "ts" | "typescript" | "tsx" | "js" | "javascript" => CodeLang::TypeScript,
         _ => CodeLang::Other,
     }
 }
@@ -98,7 +102,8 @@ pub fn code_hue(lang: CodeLang) -> f32 {
     CODE_HUES[match lang {
         CodeLang::Rust => 0,
         CodeLang::Go => 1,
-        CodeLang::Other => 2,
+        CodeLang::TypeScript => 2,
+        CodeLang::Other => 3,
     }]
 }
 
@@ -245,19 +250,29 @@ mod tests {
             colour_key(Some("module"), Some("python")),
             ColourKey::Code { lang: CodeLang::Other, file: true }
         );
+        for spelling in ["ts", "typescript", "tsx", "js", "javascript"] {
+            assert_eq!(
+                colour_key(Some("file"), Some(spelling)),
+                ColourKey::Code { lang: CodeLang::TypeScript, file: true },
+                "{spelling} maps to TypeScript"
+            );
+        }
+        assert_eq!(code_hue(CodeLang::TypeScript), 0.54);
 
         // The code hues are distinct and sit away from every folder hue, so a
         // board that draws both never confuses a language with a folder.
-        let hues: Vec<f32> =
-            [CodeLang::Rust, CodeLang::Go, CodeLang::Other].into_iter().map(code_hue).collect();
-        for (a, b) in [(hues[0], hues[1]), (hues[1], hues[2]), (hues[0], hues[2])] {
-            assert!((a - b).abs() > 0.1, "code hues must be distinct: {a} vs {b}");
-        }
-        for hue in &hues {
+        let langs = [CodeLang::Rust, CodeLang::Go, CodeLang::TypeScript, CodeLang::Other];
+        let hues: Vec<f32> = langs.into_iter().map(code_hue).collect();
+        assert_eq!(hues.len(), CODE_HUES.len());
+        for (i, a) in hues.iter().enumerate() {
+            for b in &hues[i + 1..] {
+                assert!((a - b).abs() > 0.1, "code hues must be distinct: {a} vs {b}");
+            }
             for folder in FOLDER_HUES {
-                assert!((hue - folder).abs() > 0.04, "code hue {hue} collides with folder hue {folder}");
+                assert!((a - folder).abs() > 0.04, "code hue {a} collides with folder hue {folder}");
             }
         }
+        assert_eq!(FOLDER_HUES.len(), FOLDER_COLOURS);
     }
 
     #[test]

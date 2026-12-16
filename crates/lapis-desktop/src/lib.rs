@@ -15,6 +15,7 @@
 //!   returns [`DesktopError::NotBuilt`]. Window code lives in `window.rs`.
 
 mod code_graph;
+pub(crate) mod code_view;
 pub mod file_tree;
 pub mod glide;
 pub mod graph_data;

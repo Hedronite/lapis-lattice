@@ -18,10 +18,12 @@ use gpui_kit::{
 use gpui_omarchy::ActiveTheme;
 
 mod board;
+mod code_graph;
 mod lifecycle;
 mod render;
 pub(crate) use lifecycle::OpenNote;
 
+use crate::code_view::{CodeState, GraphSource};
 use crate::scene::{Filters, Scene};
 use crate::sim::ForceSim;
 use crate::view::{
@@ -139,6 +141,15 @@ impl Layout {
 
 pub(crate) struct Root {
     services: Option<std::sync::Arc<dyn crate::services::WorkspaceServices>>,
+    /// Which graph source is on the board. Notes is the default and is untouched.
+    source: GraphSource,
+    /// Pure code-graph state, separate from vault pins and memory.
+    code: CodeState,
+    /// Vault reindexed while Code was open; the Notes snapshot is stale.
+    notes_stale: bool,
+    /// Vault pins parked while Code is active, and code pins parked while Notes is active.
+    vault_pins: BTreeMap<String, [f32; 2]>,
+    code_pins: BTreeMap<String, [f32; 2]>,
     /// The plugin hook, if one is installed. `None` draws the graph as it is.
     graph_view: Option<crate::GraphView>,
     snapshot: Option<std::sync::Arc<lapis_lattice::GraphSnapshot>>,
@@ -294,6 +305,13 @@ impl Root {
     /// cache directory. Local and ring views have their own shapes and are not kept.
     fn remember(&mut self, cx: &mut Context<Self>) {
         self.layout_dirty = false;
+        if self.source == GraphSource::Code {
+            return;
+        }
+        self.remember_vault_map(cx);
+    }
+
+    fn remember_vault_map(&mut self, cx: &mut Context<'_, Self>) {
         if self.layout != Layout::Global || self.scene.nodes.is_empty() {
             return;
         }
