@@ -1,9 +1,3 @@
-#![expect(
-    clippy::clone_on_ref_ptr,
-    clippy::missing_panics_doc,
-    clippy::redundant_clone,
-    reason = "GPUI integration journeys share fixtures and panic on assertion failure"
-)]
 use super::*;
 
 #[gpui_kit::test]

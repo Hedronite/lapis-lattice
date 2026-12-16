@@ -32,6 +32,7 @@ pub(super) fn chip(
         .id(id)
         .role(gpui_kit::Role::Button)
         .aria_label(text.clone())
+        .aria_selected(on)
         .flex()
         .items_center()
         .gap_1p5()
@@ -549,5 +550,19 @@ impl Root {
             )
             .child(div().text_color(theme.secondary).truncate().child(path.to_string()))
             .child(div().mt_1().line_clamp(5).text_color(theme.foreground).child(text.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tone_tests {
+    use super::tone_colour;
+    use crate::code_view::StatusTone;
+
+    #[test]
+    fn status_tones_use_the_theme_colours() {
+        let theme = gpui_omarchy::Theme::tokyo_night();
+        assert_eq!(tone_colour(StatusTone::Accent, &theme), theme.accent);
+        assert_eq!(tone_colour(StatusTone::Danger, &theme), theme.danger);
+        assert_eq!(tone_colour(StatusTone::Secondary, &theme), theme.secondary);
     }
 }

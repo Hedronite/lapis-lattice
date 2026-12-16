@@ -44,9 +44,25 @@ impl GraphSource {
     }
 }
 
+/// Honest reply flags copied from the latest code-graph reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReplyTruth {
+    /// Whether the latest graph reply asserted exact links.
+    pub(crate) exact: bool,
+    /// Whether the latest graph reply reported stale index data.
+    pub(crate) stale: bool,
+    /// Whether the raw latest snapshot was truncated by Phantom.
+    pub(crate) truncated: bool,
+}
+
+impl Default for ReplyTruth {
+    fn default() -> Self {
+        Self { exact: true, stale: false, truncated: false }
+    }
+}
+
 /// Pure state of the code-graph source. Vault pins and vault memory live elsewhere.
 #[derive(Debug, Clone, PartialEq)]
-#[expect(clippy::struct_excessive_bools, reason = "independent reply flags mirror the honest HUD")]
 pub(crate) struct CodeState {
     /// Repositories the host has listed.
     pub(crate) repos: Vec<CodeRepo>,
@@ -60,14 +76,10 @@ pub(crate) struct CodeState {
     pub(crate) focus: Option<String>,
     /// Focus depth, 1..=5.
     pub(crate) depth: u32,
-    /// Whether the latest graph reply asserted exact links.
-    pub(crate) exact: bool,
-    /// Whether the latest graph reply reported stale index data.
-    pub(crate) stale: bool,
+    /// Honest reply flags copied from the latest graph reply.
+    pub(crate) truth: ReplyTruth,
     /// Why the latest reply was not exact.
     pub(crate) reasons: Vec<CodeReason>,
-    /// Whether the raw latest snapshot was truncated by Phantom.
-    pub(crate) truncated: bool,
     /// File whose symbols are being shown through the client-side B2 filter.
     pub(crate) drilldown_file: Option<String>,
     /// True when the B2 drill-down ran on a capped symbol snapshot.
@@ -87,10 +99,8 @@ impl Default for CodeState {
             granularity: CodeGranularity::Files,
             focus: None,
             depth: CODE_DEFAULT_DEPTH,
-            exact: true,
-            stale: false,
+            truth: ReplyTruth::default(),
             reasons: Vec::new(),
-            truncated: false,
             drilldown_file: None,
             drilldown_capped: false,
             repos_error: None,
@@ -222,9 +232,9 @@ pub(crate) fn snapshot_capped(truncated: bool, exact: bool, reasons: &[CodeReaso
 
 /// Copy a reply's HUD truth into `state`.
 pub(crate) fn record_reply(state: &mut CodeState, reply: &CodeGraphReply) {
-    state.exact = reply.exact;
-    state.stale = reply.stale;
-    state.truncated = reply.snapshot.truncated;
+    state.truth.exact = reply.exact;
+    state.truth.stale = reply.stale;
+    state.truth.truncated = reply.snapshot.truncated;
     state.reasons = reply.reasons.clone();
     state.graph_error = None;
     state.drilldown_capped = state.drilldown_file.is_some()
@@ -402,11 +412,11 @@ pub(crate) fn code_hud(state: &CodeState) -> CodeHud {
         _ => None,
     };
     CodeHud {
-        stale: state.stale || repo_stale,
-        inexact: !state.exact,
+        stale: state.truth.stale || repo_stale,
+        inexact: !state.truth.exact,
         reasons: state.reasons.iter().map(reason_line).collect(),
-        truncated: state.truncated || state.drilldown_capped,
-        truncation_notice: state.truncated.then(|| CAPPED_NOTICE.to_owned()),
+        truncated: state.truth.truncated || state.drilldown_capped,
+        truncation_notice: state.truth.truncated.then(|| CAPPED_NOTICE.to_owned()),
         drilldown_banner,
     }
 }
@@ -503,7 +513,7 @@ pub(crate) fn code_summary(state: &CodeState, input: &SummaryInput<'_>) -> (Stri
     if let Some(summary) = code_problem_summary(state, input) {
         return summary;
     }
-    let partial = if state.truncated { " · partial snapshot" } else { "" };
+    let partial = if state.truth.truncated { " · partial snapshot" } else { "" };
     (format!("{} of {} code nodes · {} links{partial}", input.shown, input.total, input.edges), false)
 }
 

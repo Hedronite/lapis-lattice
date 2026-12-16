@@ -1,12 +1,3 @@
-#![expect(
-    clippy::clone_on_ref_ptr,
-    clippy::indexing_slicing,
-    clippy::missing_panics_doc,
-    clippy::redundant_clone,
-    clippy::too_many_lines,
-    clippy::unwrap_used,
-    reason = "GPUI integration journeys share fixtures and panic on assertion failure"
-)]
 //! GPUI integration checks for the live code-graph source (`G2-1`..`G2-14`).
 use super::*;
 use crate::code_view::{CAPPED_NOTICE, DASHED_LEGEND, EMPTY_REPOS_MESSAGE, GraphSource};
@@ -17,6 +8,7 @@ use lapis_lattice::{GraphEdge, GraphNode, GraphSnapshot};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+mod controls;
 mod notes;
 
 #[derive(Clone)]

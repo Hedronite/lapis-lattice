@@ -1,9 +1,3 @@
-#![expect(
-    clippy::indexing_slicing,
-    clippy::let_underscore_must_use,
-    clippy::too_many_lines,
-    reason = "fixture tests index retrieved rows and run multi-step vault journeys"
-)]
 use super::*;
 use clap::Parser;
 #[test]

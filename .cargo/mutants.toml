@@ -9,3 +9,8 @@ exclude_re = [
 ]
 examine_re = ["src/"]
 timeout_multiplier = 2.0
+
+# Desktop window code is feature-gated; mutation tests must compile and exercise it.
+all_features = true
+test_tool = "nextest"
+additional_cargo_test_args = ["--profile", "ci"]

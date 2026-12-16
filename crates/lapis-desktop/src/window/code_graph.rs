@@ -1,9 +1,5 @@
 //! GPUI glue for the live code-graph source. All pure decisions live in
 //! `crate::code_view`; this module turns them into background loads and elements.
-#![expect(
-    clippy::too_many_lines,
-    reason = "GPUI element builder chains and async loaders read as linear layout scripts"
-)]
 #[cfg(test)]
 use super::Layout;
 use super::Root;
@@ -82,8 +78,24 @@ impl Root {
         self.loading = loading;
     }
     #[cfg(test)]
+    pub(crate) fn set_unfolded_for_test(&mut self, unfolded: bool) {
+        self.unfolded = unfolded;
+    }
+    #[cfg(test)]
     pub(crate) fn set_error_for_test(&mut self, error: Option<String>) {
         self.error = error;
+    }
+    #[cfg(test)]
+    pub(crate) fn set_query_for_test(&mut self, query: &str) {
+        self.filters.query = query.to_owned();
+    }
+    #[cfg(test)]
+    pub(crate) fn mark_layout_dirty_for_test(&mut self) {
+        self.layout_dirty = true;
+    }
+    #[cfg(test)]
+    pub(crate) fn layout_dirty_for_test(&self) -> bool {
+        self.layout_dirty
     }
     #[cfg(test)]
     pub(crate) fn set_local_layout_for_test(&mut self) {
@@ -203,7 +215,7 @@ impl Root {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             drop(this.update_in(cx, |this, window, cx| {
-                if this.load_epoch != epoch || !this.visible || this.source != GraphSource::Code {
+                if this.load_epoch != epoch {
                     return;
                 }
                 this.loading = false;
@@ -303,7 +315,7 @@ impl Root {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             drop(this.update_in(cx, |this, window, cx| {
-                if this.load_epoch != epoch || !this.visible || this.source != GraphSource::Code {
+                if this.load_epoch != epoch {
                     return;
                 }
                 this.loading = false;
@@ -375,7 +387,7 @@ impl Root {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             drop(this.update_in(cx, |this, window, cx| {
-                if this.preview_epoch != epoch || !this.visible || this.source != GraphSource::Code {
+                if this.preview_epoch != epoch {
                     return;
                 }
                 this.peek = Some(result);

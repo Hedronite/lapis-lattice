@@ -1,9 +1,3 @@
-#![expect(
-    clippy::indexing_slicing,
-    clippy::missing_panics_doc,
-    clippy::too_many_lines,
-    reason = "table-driven pure unit tests assert by index and keep scenarios together"
-)]
 use super::*;
 use crate::scene::Node;
 
@@ -66,6 +60,9 @@ fn snapshot() -> GraphSnapshot {
     }
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn source_defaults_notes_and_toggles() {
     assert_eq!(GraphSource::default(), GraphSource::Notes);
@@ -73,12 +70,15 @@ fn source_defaults_notes_and_toggles() {
     assert_eq!(GraphSource::Code.toggled(), GraphSource::Notes);
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn state_selection_and_cycling_isolate_focus() {
     let mut state = CodeState::default();
     assert_eq!(state.granularity, CodeGranularity::Files);
     assert_eq!(state.depth, 2);
-    assert!(state.exact);
+    assert!(state.truth.exact);
     assert!(state.active_repo().is_none());
     assert!(!cycle_repo(&mut state), "no repositories is a no-op");
     assert!(!select_repo(&mut state, 3), "out-of-range repo is rejected");
@@ -97,6 +97,9 @@ fn state_selection_and_cycling_isolate_focus() {
     assert_eq!(state.active, Some(1), "cycle wraps");
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn granularity_focus_depth_clear_and_inspect_transitions() {
     let mut state = CodeState::default();
@@ -119,6 +122,9 @@ fn granularity_focus_depth_clear_and_inspect_transitions() {
     assert!(state.drilldown_file.is_none());
     state.depth = 0;
     assert_eq!(cycle_depth(&mut state), 1);
+    state.depth = 2;
+    assert_eq!(cycle_depth(&mut state), 3);
+    assert_eq!(state.depth, 3);
     state.depth = 5;
     assert_eq!(cycle_depth(&mut state), 1);
     assert_eq!(next_depth(3), 4);
@@ -133,6 +139,9 @@ fn granularity_focus_depth_clear_and_inspect_transitions() {
     assert_eq!(state.focus.as_deref(), Some("src/a.rs::A"), "file focus falls back to id");
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn request_builder_covers_repo_granularity_drilldown_and_clear() {
     let mut state = CodeState::default();
@@ -168,6 +177,9 @@ fn request_builder_covers_repo_granularity_drilldown_and_clear() {
     assert_eq!(request_for(&state).unwrap().depth, Some(1));
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn b2_drilldown_keeps_file_symbols_neighbours_and_edges() {
     let roomy = snapshot();
@@ -186,6 +198,9 @@ fn b2_drilldown_keeps_file_symbols_neighbours_and_edges() {
     assert!(empty.nodes.is_empty() && empty.edges.is_empty());
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn capped_detection_and_reply_take_cover_truncation() {
     let reasons = vec![CodeReason { code: "truncated".into(), message: "cap".into(), count: None }];
@@ -206,24 +221,33 @@ fn capped_detection_and_reply_take_cover_truncation() {
     };
     let out = take_reply(&mut state, reply);
     assert_eq!(out.nodes.len(), 4);
-    assert!(!state.exact && state.stale && !state.truncated && state.reasons.len() == 1);
+    assert!(!state.truth.exact && state.truth.stale && !state.truth.truncated && state.reasons.len() == 1);
     assert!(!state.drilldown_capped);
     let mut meta = CodeState::default();
     record_reply(
         &mut meta,
         &CodeGraphReply { snapshot: snapshot(), exact: false, stale: true, reasons: vec![] },
     );
-    assert!(!meta.exact && meta.stale && !meta.drilldown_capped);
+    assert!(!meta.truth.exact && meta.truth.stale && !meta.drilldown_capped);
+    let mut uncapped_drill = CodeState { drilldown_file: Some("src/a.rs".into()), ..CodeState::default() };
+    record_reply(
+        &mut uncapped_drill,
+        &CodeGraphReply { snapshot: snapshot(), exact: true, stale: false, reasons: vec![] },
+    );
+    assert!(!uncapped_drill.drilldown_capped, "uncapped drill-down stays uncapped");
     state.drilldown_file = Some("src/a.rs".into());
     let mut truncated = snapshot();
     truncated.truncated = true;
     let reply = CodeGraphReply { snapshot: truncated, exact: false, stale: false, reasons: vec![] };
     let out = take_reply(&mut state, reply);
     assert_eq!(out.nodes.len(), 3);
-    assert!(state.drilldown_capped && state.truncated);
-    assert!(!state.stale);
+    assert!(state.drilldown_capped && state.truth.truncated);
+    assert!(!state.truth.stale);
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn local_file_preview_uses_node_and_incident_edges_only() {
     let snap = snapshot();
@@ -238,10 +262,12 @@ fn local_file_preview_uses_node_and_incident_edges_only() {
     assert!(preview.contains("connected: src/a.rs, src/b.rs"), "{preview}");
     let mut empty = snapshot();
     empty.edges.clear();
-    empty.nodes[0].rank = None;
-    empty.nodes[0].lang = None;
-    empty.nodes[0].kind = None;
-    empty.nodes[0].path = None;
+    if let Some(node) = empty.nodes.first_mut() {
+        node.rank = None;
+        node.lang = None;
+        node.kind = None;
+        node.path = None;
+    }
     let bare = file_preview(&empty, "src/a.rs::A");
     assert!(bare.contains("path: src/a.rs::A"), "{bare}");
     assert!(bare.contains("lang: unknown"), "{bare}");
@@ -255,6 +281,9 @@ fn local_file_preview_uses_node_and_incident_edges_only() {
     assert!(!is_file_node(&gnode("s", "s", "fn", "rust")));
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn legend_lists_present_languages_in_fixed_order() {
     let mut scene = Scene::default();
@@ -286,6 +315,9 @@ fn legend_lists_present_languages_in_fixed_order() {
     assert!(legend_languages(&Scene::default()).is_empty());
 }
 
+/// # Panics
+///
+/// Panics when the HUD omits staleness or inexactness.
 #[test]
 fn hud_reports_stale_inexact_reasons_truncation_and_banner() {
     let mut state =
@@ -294,8 +326,8 @@ fn hud_reports_stale_inexact_reasons_truncation_and_banner() {
     assert!(hud.stale, "repository staleness is surfaced");
     assert!(!hud.inexact && !hud.truncated);
     assert!(hud.reasons.is_empty() && hud.line() == "stale");
-    state.stale = false;
-    state.exact = false;
+    state.truth.stale = false;
+    state.truth.exact = false;
     state.reasons = vec![
         CodeReason {
             code: "unresolved_refs".into(),
@@ -308,7 +340,7 @@ fn hud_reports_stale_inexact_reasons_truncation_and_banner() {
             count: None,
         },
     ];
-    state.truncated = true;
+    state.truth.truncated = true;
     state.drilldown_file = Some("src/a.rs".into());
     state.drilldown_capped = true;
     let hud = code_hud(&state);
@@ -324,10 +356,19 @@ fn hud_reports_stale_inexact_reasons_truncation_and_banner() {
     assert!(line.contains("Unresolved references (6486)"), "{line}");
     assert!(line.contains("truncated"), "{line}");
     assert!(line.contains("some symbols may be omitted"), "{line}");
-    state.repos[0].stale = false;
-    state.stale = true;
-    state.truncated = false;
-    state.drilldown_capped = false;
+}
+
+/// # Panics
+///
+/// Panics when capped drill-down truth or reason formatting drifts.
+#[test]
+fn hud_caps_banner_reason_lines_and_truncation_notice() {
+    let mut state =
+        CodeState { repos: vec![repo("demo-ts-89abcdef", true)], active: Some(0), ..CodeState::default() };
+    if let Some(repo) = state.repos.first_mut() {
+        repo.stale = false;
+    }
+    state.truth.stale = true;
     let reply_stale = code_hud(&state);
     assert!(reply_stale.stale);
     assert!(reply_stale.truncation_notice.is_none() && reply_stale.drilldown_banner.is_none());
@@ -346,6 +387,9 @@ fn hud_reports_stale_inexact_reasons_truncation_and_banner() {
     );
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn status_messages_cover_phantom_empty_and_graph_errors() {
     let mut state = CodeState::default();
@@ -382,6 +426,9 @@ fn status_messages_cover_phantom_empty_and_graph_errors() {
     assert!(state.repos_error.is_none() && state.graph_error.is_none());
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn summary_covers_every_board_state() {
     let mut state = CodeState::default();
@@ -390,9 +437,9 @@ fn summary_covers_every_board_state() {
     let (line, quiet) = code_summary(&state, &base);
     assert_eq!(line, "2 of 4 code nodes · 3 links");
     assert!(!quiet);
-    state.truncated = true;
+    state.truth.truncated = true;
     assert_eq!(code_summary(&state, &base).0, "2 of 4 code nodes · 3 links · partial snapshot");
-    state.truncated = false;
+    state.truth.truncated = false;
     let loading = SummaryInput { loading: true, unfolded: true, ..base };
     assert_eq!(code_summary(&state, &loading), ("Laying out 4 code nodes · 3 links…".into(), false));
     let loading_plain = SummaryInput { loading: true, unfolded: false, ..base };
@@ -423,15 +470,21 @@ fn summary_covers_every_board_state() {
     );
 }
 
+/// # Panics
+///
+/// Panics when assertions fail.
 #[test]
 fn repo_label_marks_stale_only() {
     assert_eq!(repo_label(&repo("demo-rust-01234567", false)), "name-demo-rust-01234567");
     assert_eq!(repo_label(&repo("demo-ts-89abcdef", true)), "name-demo-ts-89abcdef [stale]");
 }
 
+/// # Panics
+///
+/// Panics when Notes status-card titles or tones drift.
 #[test]
-fn status_card_titles_cover_every_tone_and_source() {
-    let mut state = CodeState::default();
+fn notes_status_card_titles_cover_every_tone() {
+    let state = CodeState::default();
     assert_eq!(
         status_card_title(GraphSource::Notes, true, false, &state, true),
         ("Laying out the graph", StatusTone::Accent)
@@ -444,6 +497,14 @@ fn status_card_titles_cover_every_tone_and_source() {
         status_card_title(GraphSource::Notes, false, false, &state, false),
         ("Nothing to show", StatusTone::Secondary)
     );
+}
+
+/// # Panics
+///
+/// Panics when Code status-card titles or tones drift.
+#[test]
+fn code_status_card_titles_cover_every_tone() {
+    let mut state = CodeState::default();
     assert_eq!(
         status_card_title(GraphSource::Code, true, false, &state, true),
         ("Loading code graph", StatusTone::Accent)
