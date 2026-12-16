@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## 0.6.0 — 2026-12-16
 ### Live code graph (A2 + A3 Desktop)
 
 - Bumped `PHANTOM_PIN` to `v0.4.0` (`a7be9b72`), adding the typed Phantom client (`repos`/`graph`/`show` with `8 MiB`/`15s` cap and `--flag=value` validation).
