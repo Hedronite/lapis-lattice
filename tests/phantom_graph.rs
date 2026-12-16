@@ -565,6 +565,24 @@ fn g1_9b_overflow_reports_the_actual_cap_for_both_streams() {
     );
 }
 
+#[test]
+fn g1_9c_exact_cap_is_not_overflow() {
+    let _guard = serial();
+    let base = r#"{"ok":true,"data":[],"error":null,"schema":1}"#;
+    let payload = format!("{base}{}", " ".repeat(128));
+    assert_eq!(payload.len(), base.len() + 128);
+    let bin = stub("g1-9-exact", &payload);
+    warm(&bin);
+    let reply = run::run_with_cap(&bin, &["repos"], Duration::from_secs(5), payload.len())
+        .expect("exactly cap bytes must fit");
+    assert!(reply.envelope.ok);
+    let short = run::run_with_cap(&bin, &["repos"], Duration::from_secs(5), payload.len() - 1);
+    assert!(
+        matches!(&short, Err(RunError::Overflow { stream: "stdout", cap }) if *cap == payload.len() - 1),
+        "{short:?}"
+    );
+}
+
 // ------------------------------------------------------------------ G1-10
 
 #[test]
