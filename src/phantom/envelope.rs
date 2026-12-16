@@ -1,11 +1,11 @@
 //! Inbound Phantom envelope (G3), parsed with local serde types.
 //!
-//! Shape from Phantom SPEC §9 and Phantom's proto at `486e5f3`:
+//! Shape from Phantom SPEC §9 and Phantom's proto at `a7be9b7`:
 //! `{ok, data, error: {kind, message, exit} | null, schema}`. Unknown fields
 //! are ignored on every object (no `deny_unknown_fields`), as §9 promises
 //! they are additive; `meta` is one of them (G5g). Phantom says a list was
 //! cut short with `truncated` inside `data` (`calls.rs:149-154` at
-//! `486e5f3`), so that is where Lapis reads it. This is not
+//! `a7be9b7`), so that is where Lapis reads it. This is not
 //! `crate::envelope`, which is Lapis's own outbound shape.
 //!
 //! `schema` is read first and alone (G5). Anything but [`PHANTOM_SCHEMA`] is
@@ -58,8 +58,12 @@ pub struct EnvelopeError {
 pub struct Reply {
     pub envelope: Envelope,
     /// Lapis dropped values past [`DATA_CAP`], or Phantom set `data.truncated`
-    /// to `true`. `meta` is not read, so `meta.next` is never followed.
+    /// to `true`. `meta` is not read for truncation, so `meta.next` is never
+    /// followed.
     pub truncated: bool,
+    /// Phantom's top-level `meta.stale`, when present and boolean. Only read
+    /// after `schema` passes; `meta.next` is never read or followed.
+    pub stale: Option<bool>,
 }
 
 impl Reply {
@@ -146,7 +150,8 @@ pub fn parse(stdout: &[u8]) -> Result<Reply, ParseError> {
     let capped = cap(&mut envelope.data);
     let said = envelope.data.as_ref().and_then(|d| d.get("truncated")) == Some(&Value::Bool(true));
     let truncated = capped || said;
-    Ok(Reply { envelope, truncated })
+    let stale = parse_meta_stale(stdout);
+    Ok(Reply { envelope, truncated, stale })
 }
 
 /// G5: read `schema` alone. Every other field is skipped, not kept.
@@ -168,6 +173,22 @@ fn check_schema(stdout: &[u8]) -> Result<(), ParseError> {
         Some(_) => Schema::NotANumber,
     };
     Err(ParseError::Schema(refused))
+}
+
+/// Read top-level `meta.stale` only, after `schema` has passed. A missing or
+/// non-boolean `meta.stale` is `None`; `meta.next` is never read.
+fn parse_meta_stale(stdout: &[u8]) -> Option<bool> {
+    #[derive(Deserialize)]
+    struct Meta {
+        #[serde(default)]
+        stale: Option<bool>,
+    }
+    #[derive(Deserialize)]
+    struct Head {
+        #[serde(default)]
+        meta: Option<Meta>,
+    }
+    serde_json::from_slice::<Head>(stdout).ok().and_then(|head| head.meta).and_then(|meta| meta.stale)
 }
 
 /// Keep the first [`DATA_CAP`] values of an array. True when any were dropped.

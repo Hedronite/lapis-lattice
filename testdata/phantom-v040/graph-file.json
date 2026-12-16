@@ -1,0 +1,62 @@
+{
+  "ok": true,
+  "data": {
+    "generated_at": "2026-11-30T00:00:00Z",
+    "vault": "demo-rust-01234567",
+    "truncated": false,
+    "nodes": [
+      {
+        "id": "crates/core/src/lib.rs",
+        "path": "crates/core/src/lib.rs",
+        "title": "crates/core/src/lib.rs",
+        "domain": null,
+        "kind": "file",
+        "degree": 2,
+        "dangling": false,
+        "lang": "rust",
+        "rank": 0.42
+      },
+      {
+        "id": "crates/core/src/main.rs",
+        "path": "crates/core/src/main.rs",
+        "title": "crates/core/src/main.rs",
+        "domain": null,
+        "kind": "file",
+        "degree": 1,
+        "dangling": false,
+        "lang": "rust",
+        "rank": 0.11
+      }
+    ],
+    "edges": [
+      {
+        "src": "crates/core/src/main.rs",
+        "dst": "crates/core/src/lib.rs",
+        "dst_raw": null,
+        "resolved": true,
+        "exact": true,
+        "confidence": 1.0,
+        "weight": 1
+      }
+    ],
+    "exact": false,
+    "reasons": [
+      {
+        "reason": "unresolved_refs",
+        "count": 6486
+      },
+      {
+        "reason": "trait_dispatch",
+        "count": null
+      }
+    ]
+  },
+  "meta": {
+    "stale": true,
+    "head": "abc123",
+    "index_head": "abc123",
+    "rank_epoch": 7
+  },
+  "error": null,
+  "schema": 1
+}

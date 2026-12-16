@@ -1,0 +1,44 @@
+{
+  "ok": true,
+  "data": {
+    "generated_at": "2026-11-30T00:00:00Z",
+    "vault": "demo-ts-89abcdef",
+    "truncated": true,
+    "nodes": [
+      {
+        "id": "web/src/app.ts#render#function#0",
+        "path": "web/src/app.ts",
+        "title": "web/src/app.ts::render",
+        "domain": null,
+        "kind": "function",
+        "degree": 0,
+        "dangling": false,
+        "lang": "ts",
+        "rank": 0.2
+      }
+    ],
+    "edges": [],
+    "exact": false,
+    "reasons": [
+      {
+        "reason": "truncated",
+        "count": null
+      },
+      {
+        "reason": "typescript_dynamic_import"
+      },
+      {
+        "reason": "future_reason_not_in_v040",
+        "count": 7
+      }
+    ]
+  },
+  "meta": {
+    "stale": true,
+    "head": null,
+    "index_head": "def456",
+    "rank_epoch": null
+  },
+  "error": null,
+  "schema": 1
+}

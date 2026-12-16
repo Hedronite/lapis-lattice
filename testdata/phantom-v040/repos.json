@@ -1,0 +1,48 @@
+{
+  "ok": true,
+  "data": {
+    "repos": [
+      {
+        "key": "demo-rust-01234567",
+        "name": "demo-rust",
+        "stale": false,
+        "files": 12,
+        "symbols": 345
+      },
+      {
+        "key": "demo-ts-89abcdef",
+        "name": "demo-ts",
+        "stale": true,
+        "files": 48,
+        "symbols": 1112
+      },
+      {
+        "key": "demo-orphan-files-00000000",
+        "name": "demo-orphan-files",
+        "stale": false,
+        "files": null,
+        "symbols": 10
+      },
+      {
+        "key": "demo-orphan-symbols-11111111",
+        "name": "demo-orphan-symbols",
+        "stale": true,
+        "files": 5,
+        "symbols": null
+      },
+      {
+        "key": "demo-missing-fields-22222222",
+        "name": "demo-missing-fields",
+        "stale": false
+      },
+      {
+        "key": "demo-empty-33333333",
+        "name": "demo-empty",
+        "files": 0,
+        "symbols": 0
+      }
+    ]
+  },
+  "error": null,
+  "schema": 1
+}

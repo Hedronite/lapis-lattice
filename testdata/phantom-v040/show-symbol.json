@@ -1,0 +1,43 @@
+{
+  "ok": true,
+  "data": {
+    "symbol": {
+      "name": "Gate",
+      "qual_name": "crates/core/src/lib.rs::Gate",
+      "kind": "struct",
+      "visibility": "pub",
+      "path": "crates/core/src/lib.rs",
+      "line": 42,
+      "end_line": 88,
+      "signature": "pub struct Gate { threshold: f64 }",
+      "doc_summary": null,
+      "is_test": false,
+      "stable_key": "crates/core/src/lib.rs#Gate#struct#0"
+    },
+    "members": {
+      "hits": [],
+      "truncated": false
+    },
+    "callers": {
+      "count": 3,
+      "hits": [],
+      "truncated": false
+    },
+    "callees": {
+      "count": 5,
+      "hits": [],
+      "truncated": false,
+      "unresolved_calls": 2
+    },
+    "macro_args": 0,
+    "cochange": []
+  },
+  "meta": {
+    "stale": true,
+    "head": "abc123",
+    "index_head": "def456",
+    "rank_epoch": 3
+  },
+  "error": null,
+  "schema": 1
+}
