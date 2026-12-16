@@ -372,9 +372,3 @@ const _: fn(&CodeShowSummary) -> Option<&str> = |s| s.signature.as_deref();
 const _: fn(&CodeShowSummary) -> Option<&str> = |s| s.doc_summary.as_deref();
 const _: fn(&CodeShowSummary) -> (u64, u64, u64, bool) =
     |s| (s.callers, s.callees, s.unresolved_calls, s.stale);
-const _: fn(&ClientError) -> usize = |e| match e {
-    ClientError::InvalidArg(m) => m.len(),
-    ClientError::Run(_) => 0,
-    ClientError::Remote { kind, message, exit } => kind.len() + message.len() + usize::from(*exit < 0),
-    ClientError::Decode(m) => m.len(),
-};
