@@ -8,6 +8,7 @@
 mod phantom;
 
 use phantom::discover;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -281,4 +282,296 @@ fn desktop_check_warns_once_on_a_relative_configured_path() {
     assert_eq!(stderr.matches(discover::RELATIVE_WARNING).count(), 1, "{stderr}");
     assert!(stderr.contains("LAPIS_PHANTOM_BINARY"), "{stderr}");
     assert!(!stderr.contains("private-dir-e1") && !stdout.contains("private-dir-e1"), "{stdout}\n{stderr}");
+}
+
+/// B5 / G1-13: `[phantom] binary` and the macOS `.app` fallback follow the
+/// total precedence without ever overriding a configured invalid path.
+#[test]
+fn config_precedes_path_and_bundle_without_fallback() {
+    let _g = serial();
+    let chosen = temp_dir("cfg-choose");
+    let path_bin = temp_dir("cfg-path");
+    let bundle_dir = temp_dir("cfg-bundle");
+    let configured = stub(&chosen, discover::BINARY);
+    stub(&path_bin, discover::BINARY);
+    stub(&bundle_dir, discover::BINARY);
+    let path = path_of(&[&path_bin]);
+    let bundles = vec![bundle_dir];
+    assert_eq!(
+        discover::discover_with_config(None, Some(&path), None, Some(&configured), &bundles),
+        Some(found(&chosen, discover::BINARY))
+    );
+
+    // Invalid config values (relative, missing, wrong name) refuse with no PATH or bundle fallback.
+    let missing = chosen.join("gone").join(discover::BINARY);
+    let wrong = stub(&chosen, "phantom");
+    let exec = stub(&chosen, discover::BINARY);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    for bad in [PathBuf::from("relative").join(discover::BINARY), missing, wrong, exec] {
+        assert_eq!(
+            discover::discover_with_config(None, Some(&path), None, Some(&bad), &bundles),
+            None,
+            "{}",
+            bad.display()
+        );
+    }
+}
+
+#[test]
+fn path_precedes_bundle_fallback() {
+    let _g = serial();
+    let path_bin = temp_dir("cfg-path2");
+    let bundle_dir = temp_dir("cfg-bundle2");
+    let empty = temp_dir("cfg-empty2");
+    stub(&path_bin, discover::BINARY);
+    stub(&bundle_dir, discover::BINARY);
+    let path = path_of(&[&path_bin]);
+    let empty_path = path_of(&[&empty]);
+    let bundles = vec![bundle_dir.clone()];
+    assert_eq!(
+        discover::discover_with_config(None, Some(&path), None, None, &bundles),
+        Some(found(&path_bin, discover::BINARY))
+    );
+    assert_eq!(
+        discover::discover_with_config(None, Some(&empty_path), None, None, &bundles),
+        Some(found(&bundle_dir, discover::BINARY))
+    );
+    assert_eq!(
+        discover::discover_with_config(None, None, None, None, &bundles),
+        Some(found(&bundle_dir, discover::BINARY))
+    );
+    assert_eq!(discover::discover_with_config(None, Some(&empty_path), None, None, &[]), None);
+}
+
+/// G1-13: env is exclusive above config; invalid env refuses with no fallback.
+#[test]
+fn env_precedes_config_and_refuses_without_fallback() {
+    let _g = serial();
+    let env_dir = temp_dir("env-choose");
+    let cfg_dir = temp_dir("env-cfg");
+    let path_dir = temp_dir("env-path");
+    let env_bin = stub(&env_dir, discover::BINARY);
+    let cfg_bin = stub(&cfg_dir, discover::BINARY);
+    stub(&path_dir, discover::BINARY);
+    let path = path_of(&[&path_dir]);
+    let bundles = vec![path_dir];
+    assert_eq!(
+        discover::discover_with_config(None, Some(&path), Some(&env_bin), Some(&cfg_bin), &bundles),
+        Some(found(&env_dir, discover::BINARY))
+    );
+    let rel = PathBuf::from("relative").join(discover::BINARY);
+    assert_eq!(
+        discover::discover_with_config(None, Some(&path), Some(&rel), Some(&cfg_bin), &bundles),
+        None,
+        "invalid env never falls back to config, PATH or bundle"
+    );
+    let wrong = stub(&env_dir, "phantom");
+    assert_eq!(
+        discover::discover_with_config(None, Some(&path), Some(&wrong), Some(&cfg_bin), &bundles),
+        None
+    );
+}
+
+/// G4.2/G1-13: warnings name only the source, never a configured value.
+#[test]
+fn configured_warnings_name_only_the_source() {
+    let rel_env = Path::new("secret-env-dir/phantom-fractal");
+    let w = discover::configured_warning(Some(rel_env), None).expect("relative env warning");
+    assert_eq!(w, discover::RELATIVE_WARNING);
+    assert!(!w.contains("secret-env-dir"));
+    let abs_bad_env = Path::new("/secret-env-dir/phantom");
+    let w = discover::configured_warning(Some(abs_bad_env), None).expect("invalid env warning");
+    assert_eq!(w, discover::ENV_INVALID_WARNING);
+    assert!(w.contains(discover::ENV));
+    assert!(!w.contains("secret-env-dir"));
+
+    let bad_cfg = Path::new("secret-cfg-dir/phantom-fractal");
+    let w = discover::configured_warning(None, Some(bad_cfg)).expect("config warning");
+    assert_eq!(w, discover::CONFIG_INVALID_WARNING);
+    assert!(w.contains("[phantom] binary"));
+    assert!(!w.contains("secret-cfg-dir"));
+    let value = discover::configured_warning(Some(rel_env), Some(bad_cfg)).expect("env wins");
+    assert_eq!(value, discover::RELATIVE_WARNING, "env warning precedes config");
+    assert_eq!(discover::configured_warning(None, None), None);
+}
+
+/// B5: bundle fallback exists only for macOS `.app/Contents/MacOS` executables.
+#[test]
+fn bundle_fallback_is_macos_app_only() {
+    let app_exe = Path::new("/Applications/Lapis.app/Contents/MacOS/lapis");
+    let cli_exe = Path::new("/usr/local/bin/lapis");
+    let home = Path::new("/home/people");
+    assert!(discover::is_app_bundle_exe(app_exe));
+    assert!(!discover::is_app_bundle_exe(cli_exe));
+    assert_eq!(
+        discover::app_bundle_dirs_for(app_exe, Some(home), true),
+        vec![PathBuf::from("/home/people/.local/bin"), PathBuf::from("/opt/homebrew/bin")]
+    );
+    assert_eq!(discover::app_bundle_dirs_for(app_exe, None, true), vec![PathBuf::from("/opt/homebrew/bin")]);
+    assert_eq!(
+        discover::app_bundle_dirs_for(app_exe, Some(Path::new("relative-home")), true),
+        vec![PathBuf::from("/opt/homebrew/bin")]
+    );
+    assert!(discover::app_bundle_dirs_for(app_exe, Some(home), false).is_empty());
+    assert!(discover::app_bundle_dirs_for(cli_exe, Some(home), true).is_empty());
+}
+
+/// G1-13 end to end: an invalid `[phantom] binary` in config warns once with
+/// the key only and still reports Phantom not found without falling back.
+#[test]
+fn desktop_check_warns_once_for_invalid_config_binary() {
+    let _g = serial();
+    let vault = temp_dir("cfg-warn-vault");
+    let config = temp_dir("cfg-warn-config");
+    let dir = config.join("lapis");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), "[phantom]\nbinary = \"secret-cfg-dir/phantom-fractal\"\n")
+        .unwrap();
+    let path_bin = temp_dir("cfg-warn-path");
+    stub(&path_bin, discover::BINARY);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_lapis"))
+        .args(["--vault"])
+        .arg(&vault)
+        .args(["desktop", "--check"])
+        .env("PATH", path_of(&[&path_bin]))
+        .env("XDG_CONFIG_HOME", &config)
+        .env_remove(discover::ENV)
+        .env_remove("LAPIS_VAULT")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "exit {:?}\n{stdout}\n{stderr}", out.status);
+    assert!(stdout.contains("Phantom not found"), "{stdout}\n{stderr}");
+    assert_eq!(stderr.matches(discover::CONFIG_INVALID_WARNING).count(), 1, "{stderr}");
+    assert!(stderr.contains("[phantom] binary"), "{stderr}");
+    assert!(!stderr.contains("secret-cfg-dir") && !stdout.contains("secret-cfg-dir"), "{stdout}\n{stderr}");
+}
+
+fn version_stub(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let body = r#"#!/bin/sh
+printf '%s' '{"ok":true,"data":{"name":"phantom-fractal","version":"0.9.0","git_sha":null,"extractor_version":5,"store_schema":3},"error":null,"schema":1}'
+exit 0
+"#;
+    std::fs::write(&p, body).expect("phantom test setup");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).expect("phantom test setup");
+    }
+    p
+}
+
+fn check_with(
+    exe: &Path,
+    vault: &Path,
+    config: &Path,
+    path: &OsString,
+    env: Option<&Path>,
+    home: Option<&Path>,
+) -> std::process::Output {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["--vault"]).arg(vault).args(["desktop", "--check"]);
+    cmd.env("PATH", path).env("XDG_CONFIG_HOME", config).env_remove("LAPIS_VAULT");
+    if let Some(home) = home {
+        cmd.env("HOME", home);
+    }
+    match env {
+        Some(env) => {
+            cmd.env(discover::ENV, env);
+        }
+        None => {
+            cmd.env_remove(discover::ENV);
+        }
+    }
+    cmd.output().expect("phantom test setup")
+}
+
+fn write_config(config: &Path, value: &str) {
+    let dir = config.join("lapis");
+    std::fs::create_dir_all(&dir).expect("phantom test setup");
+    std::fs::write(dir.join("config.toml"), format!("[phantom]\nbinary = \"{value}\"\n"))
+        .expect("phantom test setup");
+}
+
+#[test]
+fn desktop_check_uses_valid_config_binary_when_env_is_unset() {
+    let _g = serial();
+    let (vault, config, bin_dir, path_bin) =
+        (temp_dir("cv-vault"), temp_dir("cv-config"), temp_dir("cv-bin"), temp_dir("cv-path"));
+    version_stub(&bin_dir, discover::BINARY);
+    write_config(&config, &bin_dir.join(discover::BINARY).display().to_string());
+    let out = check_with(
+        Path::new(env!("CARGO_BIN_EXE_lapis")),
+        &vault,
+        &config,
+        &path_of(&[&path_bin]),
+        None,
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "exit {:?}\n{stdout}\n{stderr}", out.status);
+    let want = found(&bin_dir, discover::BINARY);
+    assert!(stdout.contains(&format!("phantom: {}", want.display())), "{stdout}\n{stderr}");
+    assert!(stdout.contains("phantom version: ok"), "{stdout}");
+}
+
+#[test]
+fn desktop_check_env_wins_over_valid_config_binary() {
+    let _g = serial();
+    let (vault, config, env_dir, path_bin) =
+        (temp_dir("ce-vault"), temp_dir("ce-config"), temp_dir("ce-bin"), temp_dir("ce-path"));
+    version_stub(&env_dir, discover::BINARY);
+    write_config(&config, "/missing/phantom-fractal");
+    let phantom = env_dir.join(discover::BINARY);
+    let out = check_with(
+        Path::new(env!("CARGO_BIN_EXE_lapis")),
+        &vault,
+        &config,
+        &path_of(&[&path_bin]),
+        Some(&phantom),
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "exit {:?}\n{stdout}\n{stderr}", out.status);
+    let want = found(&env_dir, discover::BINARY);
+    assert!(stdout.contains(&format!("phantom: {}", want.display())), "{stdout}\n{stderr}");
+    assert!(!stderr.contains("[phantom] binary"), "{stderr}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_bundle_fallback_finds_home_local_bin_only_inside_macos_app() {
+    let _g = serial();
+    let (vault, config, home) = (temp_dir("ab-vault"), temp_dir("ab-config"), temp_dir("ab-home"));
+    let local_bin = home.join(".local/bin");
+    std::fs::create_dir_all(&local_bin).expect("phantom test setup");
+    version_stub(&local_bin, discover::BINARY);
+    let app_exe_dir = temp_dir("ab-root").join("Lapis.app/Contents/MacOS");
+    std::fs::create_dir_all(&app_exe_dir).expect("phantom test setup");
+    let app_exe = app_exe_dir.join("lapis");
+    std::fs::copy(env!("CARGO_BIN_EXE_lapis"), &app_exe).expect("phantom test setup");
+    let path = path_of(&[&temp_dir("ab-empty-path")]);
+    let out = check_with(&app_exe, &vault, &config, &path, None, Some(&home));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "exit {:?}\n{stdout}\n{stderr}", out.status);
+    let want = found(&local_bin, discover::BINARY);
+    assert!(stdout.contains(&format!("phantom: {}", want.display())), "{stdout}\n{stderr}");
+    let cli_exe = temp_dir("ab-cli").join("lapis");
+    std::fs::copy(env!("CARGO_BIN_EXE_lapis"), &cli_exe).expect("phantom test setup");
+    let outside = check_with(&cli_exe, &vault, &config, &path, None, Some(&home));
+    let stdout = String::from_utf8_lossy(&outside.stdout);
+    assert!(outside.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("Phantom not found") && !stdout.contains(&want.display().to_string()),
+        "{stdout}"
+    );
 }

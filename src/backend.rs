@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::error::{LapisError, Result};
 use crate::http::{self, Client, Document, ListParams, Neighbors, SearchResult};
-use crate::notes::{self, Kind};
+use crate::notes;
 
 /// Window fetched before identifier boost, matching `ops::SEARCH_CAP`.
 const IDENTIFIER_WINDOW: u32 = 50;
@@ -128,13 +128,7 @@ fn hit_from_doc(d: Document) -> Hit {
         Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or(&path).to_string()
     });
     Hit {
-        kind: match notes::kind_of(&path) {
-            Kind::Html => lapis_lattice::HTML.into(),
-            Kind::Yaml => lapis_lattice::YAML.into(),
-            Kind::Markdown => lapis_lattice::MARKDOWN.into(),
-            Kind::Pdf => "pdf".into(),
-            Kind::Source => "source".into(),
-        },
+        kind: notes::kind_of(&path).kind_str().into(),
         title,
         heading: None,
         snippet: None,
@@ -455,6 +449,24 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hit_from_doc_maps_image_kind_and_falls_back_to_stem() {
+        let doc = Document {
+            path: "notes/pic.png".into(),
+            title: None,
+            domain: None,
+            doc_type: None,
+            status: None,
+            priority: None,
+            tags: vec![],
+            mtime: None,
+            hash: None,
+        };
+        let hit = hit_from_doc(doc);
+        assert_eq!(hit.kind, "image");
+        assert_eq!(hit.title, "pic");
+    }
 
     /// B11, and G2f in v0.3: the desktop may walk the whole index, but the CLI
     /// must not quietly grow a hop-2 answer on the embedded backend. It names

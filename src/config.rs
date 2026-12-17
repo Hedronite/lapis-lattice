@@ -35,6 +35,18 @@ pub struct Config {
     /// `[embedder]`: the vector arm of the embedded index. Off unless named.
     #[serde(default)]
     pub embedder: EmbedderConfig,
+    /// `[phantom]`: optional configured `phantom-fractal` path for the desktop.
+    #[serde(default)]
+    pub(crate) phantom: PhantomConfig,
+}
+
+/// `[phantom] binary`: an absolute path to `phantom-fractal`. Invalid or
+/// relative values are refused without falling back to `PATH` or a bundle.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub(crate) struct PhantomConfig {
+    /// Configured binary path; `None` leaves discovery to the environment/PATH.
+    #[serde(default)]
+    pub(crate) binary: Option<String>,
 }
 
 /// `[embedder]`: who turns chunks into vectors for the embedded index.
@@ -586,6 +598,22 @@ mod tests {
         // mode is independent of name: pinning brand palettes opts out of Omarchy
         let pinned: Config = toml::from_str("[theme]\nmode = \"lapis\"\n").unwrap();
         assert!(!pinned.theme.is_omarchy());
+    }
+
+    #[test]
+    fn phantom_binary_parses_and_defaults_none() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.phantom, PhantomConfig::default());
+        assert!(c.phantom.binary.is_none());
+        let c: Config = toml::from_str("[phantom]\nbinary = \"/opt/bin/phantom-fractal\"\n").unwrap();
+        assert_eq!(c.phantom.binary.as_deref(), Some("/opt/bin/phantom-fractal"));
+        // Existing config edits still preserve this section.
+        let path = scratch("phantom");
+        std::fs::write(&path, "[phantom]\nbinary = \"/tools/phantom-fractal\"\n").unwrap();
+        assert_eq!(remember_vault_at(&path, "/vaults/a").unwrap(), Remembered::Wrote(path.clone()));
+        let after: Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after.phantom.binary.as_deref(), Some("/tools/phantom-fractal"));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
     #[test]

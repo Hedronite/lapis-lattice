@@ -17,6 +17,7 @@ mod envelope;
 mod error;
 mod hal;
 mod http;
+mod image_decode;
 mod jev;
 mod lua;
 mod mcp;
@@ -837,7 +838,7 @@ fn init_vault_cmd(json: bool, args: cli::InitArgs) -> Result<()> {
 /// this reports exactly that instead of pretending.
 fn desktop(ctx: &Ctx, args: cli::DesktopArgs) -> Result<()> {
     // D1: `phantom-fractal` only. Absent is not an error; the overlay stays empty.
-    let phantom_binary = phantom::discover::from_env();
+    let phantom_binary = phantom::discover::from_env_and_config(ctx.cfg.phantom.binary.as_deref());
     // One `phantom-fractal --json version` when found (G3). A run that yields no
     // envelope is an error, not an empty overlay.
     let probe = phantom_binary.as_deref().map(|p| phantom::run::run(p, &["version"]));
