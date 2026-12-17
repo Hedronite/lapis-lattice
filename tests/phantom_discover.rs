@@ -20,13 +20,60 @@ fn serial() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn temp_dir(name: &str) -> PathBuf {
+/// Owns a test temp directory and removes it even when a test panics.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn path_buf(&self) -> PathBuf {
+        self.0.clone()
+    }
+}
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for TempDir {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.0.as_os_str()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_dir(name: &str) -> TempDir {
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let d = std::env::temp_dir().join(format!("lapis-phantom-{name}-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    TempDir(d)
+}
+
+/// Place the built binary at `dst` without copying it on APFS; a cross-device
+/// fallback keeps the test working when the target and temp dirs differ.
+fn link_or_copy(src: &Path, dst: &Path) {
+    match std::fs::hard_link(src, dst) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            std::fs::copy(src, dst).expect("phantom test setup");
+        }
+        Err(e) => panic!("phantom test setup: {e}"),
+    }
 }
 
 /// A stub executable. Its body exits 1, so running it would be visible.
@@ -296,7 +343,7 @@ fn config_precedes_path_and_bundle_without_fallback() {
     stub(&path_bin, discover::BINARY);
     stub(&bundle_dir, discover::BINARY);
     let path = path_of(&[&path_bin]);
-    let bundles = vec![bundle_dir];
+    let bundles = vec![bundle_dir.path_buf()];
     assert_eq!(
         discover::discover_with_config(None, Some(&path), None, Some(&configured), &bundles),
         Some(found(&chosen, discover::BINARY))
@@ -331,7 +378,7 @@ fn path_precedes_bundle_fallback() {
     stub(&bundle_dir, discover::BINARY);
     let path = path_of(&[&path_bin]);
     let empty_path = path_of(&[&empty]);
-    let bundles = vec![bundle_dir.clone()];
+    let bundles = vec![bundle_dir.path_buf()];
     assert_eq!(
         discover::discover_with_config(None, Some(&path), None, None, &bundles),
         Some(found(&path_bin, discover::BINARY))
@@ -358,7 +405,7 @@ fn env_precedes_config_and_refuses_without_fallback() {
     let cfg_bin = stub(&cfg_dir, discover::BINARY);
     stub(&path_dir, discover::BINARY);
     let path = path_of(&[&path_dir]);
-    let bundles = vec![path_dir];
+    let bundles = vec![path_dir.path_buf()];
     assert_eq!(
         discover::discover_with_config(None, Some(&path), Some(&env_bin), Some(&cfg_bin), &bundles),
         Some(found(&env_dir, discover::BINARY))
@@ -577,19 +624,22 @@ fn app_bundle_fallback_finds_home_local_bin_only_inside_macos_app() {
     let local_bin = home.join(".local/bin");
     std::fs::create_dir_all(&local_bin).expect("phantom test setup");
     version_stub(&local_bin, discover::BINARY);
-    let app_exe_dir = temp_dir("ab-root").join("Lapis.app/Contents/MacOS");
+    let app_root = temp_dir("ab-root");
+    let app_exe_dir = app_root.join("Lapis.app/Contents/MacOS");
     std::fs::create_dir_all(&app_exe_dir).expect("phantom test setup");
     let app_exe = app_exe_dir.join("lapis");
-    std::fs::copy(env!("CARGO_BIN_EXE_lapis"), &app_exe).expect("phantom test setup");
-    let path = path_of(&[&temp_dir("ab-empty-path")]);
+    link_or_copy(Path::new(env!("CARGO_BIN_EXE_lapis")), &app_exe);
+    let empty_path = temp_dir("ab-empty-path");
+    let path = path_of(&[&empty_path]);
     let out = check_with(&app_exe, &vault, &config, &path, None, Some(&home));
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "exit {:?}\n{stdout}\n{stderr}", out.status);
     let want = found(&local_bin, discover::BINARY);
     assert!(stdout.contains(&format!("phantom: {}", want.display())), "{stdout}\n{stderr}");
-    let cli_exe = temp_dir("ab-cli").join("lapis");
-    std::fs::copy(env!("CARGO_BIN_EXE_lapis"), &cli_exe).expect("phantom test setup");
+    let cli_root = temp_dir("ab-cli");
+    let cli_exe = cli_root.join("lapis");
+    link_or_copy(Path::new(env!("CARGO_BIN_EXE_lapis")), &cli_exe);
     let outside = check_with(&cli_exe, &vault, &config, &path, None, Some(&home));
     let stdout = String::from_utf8_lossy(&outside.stdout);
     assert!(outside.status.success(), "{stdout}");

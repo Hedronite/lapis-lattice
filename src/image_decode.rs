@@ -8,9 +8,31 @@
 use lapis_desktop::services::ImageData;
 use std::path::Path;
 
+type DecodeFn = fn(&Path, u32) -> Result<ImageData, String>;
+
+#[cfg(feature = "desktop")]
+const DECODE: DecodeFn = host::decode;
+
 #[cfg(not(feature = "desktop"))]
-pub(crate) fn decode(_path: &Path, _target_width: u32) -> Result<ImageData, String> {
+const DECODE: DecodeFn = reject_image;
+
+pub(crate) fn decode(path: &Path, target_width: u32) -> Result<ImageData, String> {
+    DECODE(path, target_width)
+}
+
+#[cfg(any(not(feature = "desktop"), test))]
+fn reject_image(_path: &Path, _target_width: u32) -> Result<ImageData, String> {
     Err("Image viewing requires a desktop build".into())
+}
+
+#[cfg(all(test, not(feature = "desktop")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_desktop_decode_reports_desktop_build_requirement() {
+        assert_eq!(decode(Path::new("x.png"), 0).unwrap_err(), "Image viewing requires a desktop build");
+    }
 }
 
 #[cfg(feature = "desktop")]
@@ -472,6 +494,26 @@ mod host {
         }
 
         #[test]
+        fn cap_constants_match_the_documented_limits() {
+            assert_eq!(MAX_FILE_BYTES, 26_214_400);
+            assert_eq!(MAX_FILE_LIMIT, 26_214_401);
+            assert_eq!(MAX_STATIC_PIXELS, 16_000_000);
+            assert_eq!(MAX_GIF_FRAME_PIXELS, 8_000_000);
+            assert_eq!(MAX_GIF_FRAMES, 120);
+            assert_eq!(MAX_GIF_BYTES, 67_108_864);
+            assert_eq!(MAX_SVG_WIDTH, 2400);
+            assert_eq!(MAX_SVG_HEIGHT, 2400);
+            assert_eq!(MAX_SVG_PIXELS, 16_000_000);
+            assert_eq!(MAX_DECODE_ALLOC, 67_108_864);
+            assert_eq!(DEFAULT_DELAY_MS, 100);
+            assert_eq!(MIN_DELAY_MS, 20);
+            assert_eq!(
+                super::super::reject_image(Path::new("x"), 0).unwrap_err(),
+                "Image viewing requires a desktop build"
+            );
+        }
+
+        #[test]
         fn bounded_reader_and_caps_hit_exact_boundaries() {
             let exact = temp_file("exact", "bin", b"");
             File::options()
@@ -678,6 +720,3 @@ mod host {
         }
     }
 }
-
-#[cfg(feature = "desktop")]
-pub(crate) use host::decode;

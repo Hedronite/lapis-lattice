@@ -616,9 +616,12 @@ async fn image_documents_are_readonly_stubs_and_preview_without_mojibake() {
     assert_eq!(doc.properties.get("format").and_then(|v| v.as_str()), Some("Image"));
     assert_eq!(service.graph_preview("diagram.png").unwrap(), "Image · Open to view");
     assert!(service.graph_preview("notes.md").unwrap().contains("Notes"));
-    assert_eq!(service.read("page.html").unwrap().kind, FileKind::Html);
+    let html = service.read("page.html").unwrap();
+    assert_eq!(html.kind, FileKind::Html);
+    assert!(html.readonly);
     let source = service.read("notes.txt").unwrap();
     assert_eq!(source.kind, FileKind::Source);
+    assert!(!source.readonly);
     assert_eq!(source.text, "plain source text");
     std::fs::remove_dir_all(root).unwrap();
 }
