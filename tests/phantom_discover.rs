@@ -546,6 +546,29 @@ fn desktop_check_env_wins_over_valid_config_binary() {
     assert!(!stderr.contains("[phantom] binary"), "{stderr}");
 }
 
+#[test]
+fn desktop_check_uses_valid_env_binary_when_config_is_unset() {
+    let _g = serial();
+    let (vault, config, env_dir, path_bin) =
+        (temp_dir("ev-vault"), temp_dir("ev-config"), temp_dir("ev-bin"), temp_dir("ev-path"));
+    version_stub(&env_dir, discover::BINARY);
+    let phantom = env_dir.join(discover::BINARY);
+    let out = check_with(
+        Path::new(env!("CARGO_BIN_EXE_lapis")),
+        &vault,
+        &config,
+        &path_of(&[&path_bin]),
+        Some(&phantom),
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "exit {:?}\n{stdout}\n{stderr}", out.status);
+    let want = found(&env_dir, discover::BINARY);
+    assert!(stdout.contains(&format!("phantom: {}", want.display())), "{stdout}\n{stderr}");
+    assert!(stdout.contains("phantom version: ok"), "{stdout}");
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn app_bundle_fallback_finds_home_local_bin_only_inside_macos_app() {
