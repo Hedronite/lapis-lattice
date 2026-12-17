@@ -51,7 +51,7 @@ impl AsRef<std::ffi::OsStr> for TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        drop(std::fs::remove_dir_all(&self.0));
     }
 }
 
@@ -66,13 +66,11 @@ fn temp_dir(name: &str) -> TempDir {
 
 /// Place the built binary at `dst` without copying it on APFS; a cross-device
 /// fallback keeps the test working when the target and temp dirs differ.
-fn link_or_copy(src: &Path, dst: &Path) {
+fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(src, dst) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-            std::fs::copy(src, dst).expect("phantom test setup");
-        }
-        Err(e) => panic!("phantom test setup: {e}"),
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => std::fs::copy(src, dst).map(|_| ()),
+        Err(e) => Err(e),
     }
 }
 
@@ -628,7 +626,7 @@ fn app_bundle_fallback_finds_home_local_bin_only_inside_macos_app() {
     let app_exe_dir = app_root.join("Lapis.app/Contents/MacOS");
     std::fs::create_dir_all(&app_exe_dir).expect("phantom test setup");
     let app_exe = app_exe_dir.join("lapis");
-    link_or_copy(Path::new(env!("CARGO_BIN_EXE_lapis")), &app_exe);
+    link_or_copy(Path::new(env!("CARGO_BIN_EXE_lapis")), &app_exe).expect("phantom test setup");
     let empty_path = temp_dir("ab-empty-path");
     let path = path_of(&[&empty_path]);
     let out = check_with(&app_exe, &vault, &config, &path, None, Some(&home));
@@ -639,7 +637,7 @@ fn app_bundle_fallback_finds_home_local_bin_only_inside_macos_app() {
     assert!(stdout.contains(&format!("phantom: {}", want.display())), "{stdout}\n{stderr}");
     let cli_root = temp_dir("ab-cli");
     let cli_exe = cli_root.join("lapis");
-    link_or_copy(Path::new(env!("CARGO_BIN_EXE_lapis")), &cli_exe);
+    link_or_copy(Path::new(env!("CARGO_BIN_EXE_lapis")), &cli_exe).expect("phantom test setup");
     let outside = check_with(&cli_exe, &vault, &config, &path, None, Some(&home));
     let stdout = String::from_utf8_lossy(&outside.stdout);
     assert!(outside.status.success(), "{stdout}");
