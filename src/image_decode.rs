@@ -405,6 +405,7 @@ mod host {
         fn decodes_raster_formats_and_swaps_to_bgra() {
             let pixels = [10, 20, 30, 255, 40, 50, 60, 255];
             let png = encode_png(2, 1, &pixels);
+            assert_eq!(image_dimensions(&png).unwrap(), (2, 1));
             let data = decode_temp("swap", "png", &png, 0).unwrap();
             assert_eq!(data.format, ImageFormat::Png);
             assert_eq!((data.width, data.height), (2, 1));
@@ -418,6 +419,7 @@ mod host {
 
             let rgb = [255u8, 0, 0].repeat(4);
             let jpeg = encode_jpeg(2, 2, &rgb);
+            assert_eq!(image_dimensions(&jpeg).unwrap(), (2, 2));
             let data = decode_temp("photo", "jpg", &jpeg, 0).unwrap();
             assert_eq!(data.format, ImageFormat::Jpeg);
             assert_eq!((data.width, data.height), (2, 2));
@@ -574,6 +576,7 @@ mod host {
             let blue = [0u8, 0, 255, 255].repeat(4);
             let gif = encode_gif(2, 2, &[(&red, 0), (&blue, 10)]);
             let data = decode_temp("anim", "gif", &gif, 0).unwrap();
+            assert_eq!((data.width, data.height), (2, 2));
             assert_eq!(data.frames.len(), 2);
             assert!(!data.truncated_frames);
             assert_eq!(data.frames.first().unwrap().delay_ms, 100);
