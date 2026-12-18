@@ -66,6 +66,7 @@ fn temp_dir(name: &str) -> TempDir {
 
 /// Place the built binary at `dst` without copying it on APFS; a cross-device
 /// fallback keeps the test working when the target and temp dirs differ.
+#[cfg(target_os = "macos")]
 fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(src, dst) {
         Ok(()) => Ok(()),

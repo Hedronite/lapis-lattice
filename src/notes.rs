@@ -590,6 +590,14 @@ mod tests {
         assert_eq!(n.title, "notes");
         assert_eq!(n.kind, Kind::Source);
         assert_eq!(n.body, "just text");
+        std::fs::write(v.join("notes/raw.txt"), "# Not A Markdown Title\n").unwrap();
+        let raw = read(&v, "notes/raw.txt").unwrap();
+        assert_eq!(raw.kind, Kind::Source);
+        assert_eq!(raw.title, "raw");
+        std::fs::write(v.join("notes/page.html"), "# Not A Page Title\n").unwrap();
+        let page = read(&v, "notes/page.html").unwrap();
+        assert_eq!(page.kind, Kind::Html);
+        assert_eq!(page.title, "page");
         let _ = std::fs::remove_dir_all(&v);
     }
 
