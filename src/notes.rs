@@ -157,25 +157,48 @@ fn read_impl(root: &Path, rel: &str, display: bool) -> Result<Note> {
     let kind = kind_of(&path);
     let meta = std::fs::metadata(&abs)?;
     let size = meta.len();
-    let updated_at = modified_ms(&meta);
-    match kind {
-        Kind::Pdf => pdf_note(&path, &abs, size, updated_at, display),
-        Kind::Image => Ok(image_note(&path, size, updated_at)),
-        _ => text_note(&path, &abs, kind, size, updated_at, display),
+    let updated_at =
+        meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
+
+    if kind == Kind::Image {
+        return Ok(image_note(&path, size, updated_at));
     }
+
+    if kind == Kind::Pdf {
+        return pdf_note(&path, &abs, size, updated_at, display);
+    }
+
+    let bytes = std::fs::read(&abs)?;
+    let hash = content_hash(&bytes);
+    let text = String::from_utf8(bytes).map_err(|_| LapisError::Usage(format!("{path}: not UTF-8 text")))?;
+
+    let (hal, hal_valid, hal_error, body) = if kind == Kind::Markdown {
+        let p = hal::parse(&text);
+        (p.hal, p.hal_valid, p.error, p.body)
+    } else {
+        (Map::new(), true, None, text)
+    };
+
+    let title = hal::title_from_hal(&hal)
+        .or_else(|| if kind == Kind::Markdown { first_heading(&body) } else { None })
+        .unwrap_or_else(|| stem_of(&path));
+    let tags = hal::tags_from_hal(&hal);
+    let body = if display && kind == Kind::Html {
+        // Keep logical lines unwrapped; the reader owns terminal cell geometry.
+        let text = lapis_desktop::html::to_text(&body, usize::MAX);
+        if text.trim().is_empty() { "This HTML file has no readable static content.".into() } else { text }
+    } else {
+        body
+    };
+
+    Ok(Note { path, kind, title, hal, hal_valid, hal_error, tags, body, size, updated_at, hash, pages: None })
 }
 
-fn modified_ms(meta: &std::fs::Metadata) -> Option<u64> {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .and_then(|d| u64::try_from(d.as_millis()).ok())
-}
-
+/// Extracts PDF text for terminal display or CLI reads with page markers.
+///
 /// Read-through with pdf-extract (pure Rust, MIT). The lattice's
 /// tome_indexer.py owns PDF *indexing*; this is the on-demand text
 /// for `read` / MCP read_note, never a second crawler.
-/// Extracts PDF text for terminal display or CLI reads with page markers.
 ///
 /// # Errors
 /// Returns an error when the PDF cannot be read or extracted.
@@ -220,54 +243,6 @@ fn image_note(path: &str, size: u64, updated_at: Option<u64>) -> Note {
         hash: String::new(),
         pages: None,
     }
-}
-
-/// Reads a UTF-8 text note, parses Markdown metadata and builds its note record.
-///
-/// # Errors
-/// Returns an error when reading the file fails or its bytes are not UTF-8.
-fn text_note(
-    path: &str,
-    abs: &Path,
-    kind: Kind,
-    size: u64,
-    updated_at: Option<u64>,
-    display: bool,
-) -> Result<Note> {
-    let bytes = std::fs::read(abs)?;
-    let hash = content_hash(&bytes);
-    let text = String::from_utf8(bytes).map_err(|_| LapisError::Usage(format!("{path}: not UTF-8 text")))?;
-    let (hal, hal_valid, hal_error, body) = if kind == Kind::Markdown {
-        let p = hal::parse(&text);
-        (p.hal, p.hal_valid, p.error, p.body)
-    } else {
-        (Map::new(), true, None, text)
-    };
-    let title = hal::title_from_hal(&hal)
-        .or_else(|| if kind == Kind::Markdown { first_heading(&body) } else { None })
-        .unwrap_or_else(|| stem_of(path));
-    let tags = hal::tags_from_hal(&hal);
-    let body = if display && kind == Kind::Html {
-        // Keep logical lines unwrapped; the reader owns terminal cell geometry.
-        let text = lapis_desktop::html::to_text(&body, usize::MAX);
-        if text.trim().is_empty() { "This HTML file has no readable static content.".into() } else { text }
-    } else {
-        body
-    };
-    Ok(Note {
-        path: path.to_string(),
-        kind,
-        title,
-        hal,
-        hal_valid,
-        hal_error,
-        tags,
-        body,
-        size,
-        updated_at,
-        hash,
-        pages: None,
-    })
 }
 
 /// Name of [`content_hash`]. The hash string is `{HASH_ALGO}:{hex}`.
