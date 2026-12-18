@@ -166,12 +166,19 @@ fn read_impl(root: &Path, rel: &str, display: bool) -> Result<Note> {
 }
 
 fn modified_ms(meta: &std::fs::Metadata) -> Option<u64> {
-    meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64)
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
 }
 
 /// Read-through with pdf-extract (pure Rust, MIT). The lattice's
 /// tome_indexer.py owns PDF *indexing*; this is the on-demand text
 /// for `read` / MCP read_note, never a second crawler.
+/// Extracts PDF text for terminal display or CLI reads with page markers.
+///
+/// # Errors
+/// Returns an error when the PDF cannot be read or extracted.
 fn pdf_note(path: &str, abs: &Path, size: u64, updated_at: Option<u64>, display: bool) -> Result<Note> {
     let (body, pages) = if display {
         pdf_extract::extract_text_by_pages(abs).map(|pages| (display_pdf_pages(&pages), pages.len()))
@@ -215,6 +222,10 @@ fn image_note(path: &str, size: u64, updated_at: Option<u64>) -> Note {
     }
 }
 
+/// Reads a UTF-8 text note, parses Markdown metadata and builds its note record.
+///
+/// # Errors
+/// Returns an error when reading the file fails or its bytes are not UTF-8.
 fn text_note(
     path: &str,
     abs: &Path,
@@ -753,6 +764,10 @@ mod tests {
     }
 
     #[test]
+    /// Checks image notes expose bounded metadata stubs without raw SVG text.
+    ///
+    /// # Panics
+    /// Panics when fixture setup or assertions fail.
     fn image_read_is_a_bounded_stub_not_text_or_svg() {
         let v = tmp_vault();
         std::fs::write(v.join("notes/diagram.svg"), "<svg><text>secret-svg-body</text></svg>").unwrap();

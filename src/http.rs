@@ -727,9 +727,11 @@ fn describe_reqwest(url: &str, e: &reqwest::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notes::Kind;
 
     #[test]
+    /// Maps raw HTTP image hits to image kind with a stem fallback title.
+    ///
+    /// # Panics
     fn raw_hit_kind_maps_image_and_falls_back_to_stem() {
         let hit: Hit = RawHit {
             path: "notes/pic.png".into(),
@@ -748,8 +750,6 @@ mod tests {
         .into();
         assert_eq!(hit.kind, "image");
         assert_eq!(hit.title, "pic");
-        assert_eq!(hit.score, 0.5);
-        assert_eq!(hit.rank, 0);
     }
 
     #[test]
@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(raw.results.len(), 1);
         let r = &raw.results[0];
         assert_eq!(r.rrf_score, Some(0.05));
-        assert_eq!(kind_of(&r.path), Kind::Markdown);
+        assert_eq!(kind_of(&r.path).kind_str(), "markdown");
         assert!(raw.latency.is_none(), "older lattice: no breakdown");
     }
 

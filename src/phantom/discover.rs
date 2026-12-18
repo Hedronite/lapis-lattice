@@ -173,7 +173,7 @@ pub fn is_app_bundle_exe(exe: &Path) -> bool {
 
 /// Trailing bundle-only fallback dirs: `$HOME/.local/bin` (when absolute) and
 /// `/opt/homebrew/bin`. Empty unless macOS and launched from a `.app`.
-pub fn app_bundle_dirs_for(exe: &Path, home: Option<&Path>, macos: bool) -> Vec<PathBuf> {
+pub(crate) fn app_bundle_dirs_for(exe: &Path, home: Option<&Path>, macos: bool) -> Vec<PathBuf> {
     if !macos || !is_app_bundle_exe(exe) {
         return Vec::new();
     }
@@ -209,6 +209,10 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
+    /// Creates a uniquely named temporary directory for discovery unit tests.
+    ///
+    /// # Panics
+    /// Panics if the directory cannot be created.
     fn temp_dir(name: &str) -> PathBuf {
         static SEQ: AtomicU32 = AtomicU32::new(0);
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -218,6 +222,10 @@ mod tests {
         dir
     }
 
+    /// Writes a failing executable stub named `name` inside `dir`.
+    ///
+    /// # Panics
+    /// Panics if the stub file or permissions cannot be written.
     fn stub(dir: &Path, name: &str) -> PathBuf {
         let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
@@ -229,11 +237,19 @@ mod tests {
         path
     }
 
+    /// Returns the canonical directory path joined with the executable name.
+    ///
+    /// # Panics
+    /// Panics if the directory cannot be canonicalized.
     fn canonical(dir: &Path, name: &str) -> PathBuf {
         dir.canonicalize().unwrap().join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
     }
 
     #[test]
+    /// Covers pure precedence checks and every bundle fallback branch.
+    ///
+    /// # Panics
+    /// Panics when a discovery assertion fails.
     fn pure_discovery_precedence_and_bundle_fallback_are_covered() {
         let empty = temp_dir("empty");
         let bundle = temp_dir("bundle");
@@ -276,6 +292,10 @@ mod tests {
     }
 
     #[test]
+    /// Covers warning messages and all bundle platform helper branches.
+    ///
+    /// # Panics
+    /// Panics when a warning or platform assertion fails.
     fn warning_and_bundle_helpers_cover_every_branch() {
         let rel = Path::new("rel/phantom-fractal");
         assert_eq!(configured_warning(Some(rel), None), Some(RELATIVE_WARNING));

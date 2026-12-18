@@ -440,6 +440,10 @@ mod reference_tests {
     }
 
     #[test]
+    /// Checks YAML keys and PDF page headers keep their preview styles.
+    ///
+    /// # Panics
+    /// Panics when preview style assertions fail.
     fn yaml_and_pdf_preview_keep_their_roles() {
         let yaml = for_file("a.yaml", "# note\nkey: value\nkey:\nkey:x\nplain");
         assert_eq!(yaml.len(), 5);
@@ -466,6 +470,10 @@ mod reference_tests {
     }
 
     #[test]
+    /// Checks image placeholder preview renders as plain text without styling.
+    ///
+    /// # Panics
+    /// Panics when preview assertions fail.
     fn image_stub_preview_stays_plain_text() {
         let lines = for_file("notes/diagram.png", "Image · Open to view");
         assert_eq!(lines.len(), 1);

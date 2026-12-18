@@ -55,6 +55,10 @@ impl Drop for TempDir {
     }
 }
 
+/// Creates a uniquely named temporary directory removed on drop.
+///
+/// # Panics
+/// Panics if the directory cannot be created.
 fn temp_dir(name: &str) -> TempDir {
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -67,6 +71,10 @@ fn temp_dir(name: &str) -> TempDir {
 /// Place the built binary at `dst` without copying it on APFS; a cross-device
 /// fallback keeps the test working when the target and temp dirs differ.
 #[cfg(target_os = "macos")]
+/// Places the built binary with a hard link and a cross-device copy fallback.
+///
+/// # Errors
+/// Returns an I/O error when the source cannot be hard-linked or copied.
 fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
     match std::fs::hard_link(src, dst) {
         Ok(()) => Ok(()),
@@ -333,6 +341,10 @@ fn desktop_check_warns_once_on_a_relative_configured_path() {
 /// B5 / G1-13: `[phantom] binary` and the macOS `.app` fallback follow the
 /// total precedence without ever overriding a configured invalid path.
 #[test]
+/// Checks configured binaries precede PATH and bundle fallback without refusing invalid values.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn config_precedes_path_and_bundle_without_fallback() {
     let _g = serial();
     let chosen = temp_dir("cfg-choose");
@@ -368,6 +380,10 @@ fn config_precedes_path_and_bundle_without_fallback() {
 }
 
 #[test]
+/// Checks PATH precedence over bundle fallback directories.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn path_precedes_bundle_fallback() {
     let _g = serial();
     let path_bin = temp_dir("cfg-path2");
@@ -395,6 +411,10 @@ fn path_precedes_bundle_fallback() {
 
 /// G1-13: env is exclusive above config; invalid env refuses with no fallback.
 #[test]
+/// Checks environment precedence over config and its no-fallback refusal.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn env_precedes_config_and_refuses_without_fallback() {
     let _g = serial();
     let env_dir = temp_dir("env-choose");
@@ -424,6 +444,10 @@ fn env_precedes_config_and_refuses_without_fallback() {
 
 /// G4.2/G1-13: warnings name only the source, never a configured value.
 #[test]
+/// Checks configured-path warnings name only the source and never the value.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn configured_warnings_name_only_the_source() {
     let rel_env = Path::new("secret-env-dir/phantom-fractal");
     let w = discover::configured_warning(Some(rel_env), None).expect("relative env warning");
@@ -447,6 +471,10 @@ fn configured_warnings_name_only_the_source() {
 
 /// B5: bundle fallback exists only for macOS `.app/Contents/MacOS` executables.
 #[test]
+/// Checks bundle fallback directories exist only for macOS app executables.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn bundle_fallback_is_macos_app_only() {
     let app_exe = Path::new("/Applications/Lapis.app/Contents/MacOS/lapis");
     let cli_exe = Path::new("/usr/local/bin/lapis");
@@ -469,6 +497,10 @@ fn bundle_fallback_is_macos_app_only() {
 /// G1-13 end to end: an invalid `[phantom] binary` in config warns once with
 /// the key only and still reports Phantom not found without falling back.
 #[test]
+/// Checks invalid config binaries warn once with the key only and no fallback.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn desktop_check_warns_once_for_invalid_config_binary() {
     let _g = serial();
     let vault = temp_dir("cfg-warn-vault");
@@ -498,6 +530,10 @@ fn desktop_check_warns_once_for_invalid_config_binary() {
     assert!(!stderr.contains("secret-cfg-dir") && !stdout.contains("secret-cfg-dir"), "{stdout}\n{stderr}");
 }
 
+/// Writes an executable stub that prints a successful phantom version envelope.
+///
+/// # Panics
+/// Panics if the stub file or permissions cannot be written.
 fn version_stub(dir: &Path, name: &str) -> PathBuf {
     let p = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let body = r#"#!/bin/sh
@@ -513,6 +549,10 @@ exit 0
     p
 }
 
+/// Runs `lapis desktop --check` with explicit vault, config, PATH and optional env inputs.
+///
+/// # Panics
+/// Panics when the child process cannot be spawned.
 fn check_with(
     exe: &Path,
     vault: &Path,
@@ -538,6 +578,10 @@ fn check_with(
     cmd.output().expect("phantom test setup")
 }
 
+/// Writes `[phantom] binary` into an isolated config directory.
+///
+/// # Panics
+/// Panics if the config directory or file cannot be written.
 fn write_config(config: &Path, value: &str) {
     let dir = config.join("lapis");
     std::fs::create_dir_all(&dir).expect("phantom test setup");
@@ -546,6 +590,10 @@ fn write_config(config: &Path, value: &str) {
 }
 
 #[test]
+/// Checks a valid config binary is used when the environment variable is unset.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn desktop_check_uses_valid_config_binary_when_env_is_unset() {
     let _g = serial();
     let (vault, config, bin_dir, path_bin) =
@@ -569,6 +617,10 @@ fn desktop_check_uses_valid_config_binary_when_env_is_unset() {
 }
 
 #[test]
+/// Checks a valid environment binary wins over a configured binary.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn desktop_check_env_wins_over_valid_config_binary() {
     let _g = serial();
     let (vault, config, env_dir, path_bin) =
@@ -593,6 +645,10 @@ fn desktop_check_env_wins_over_valid_config_binary() {
 }
 
 #[test]
+/// Checks a valid environment binary is used when config is unset.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn desktop_check_uses_valid_env_binary_when_config_is_unset() {
     let _g = serial();
     let (vault, config, env_dir, path_bin) =
@@ -617,6 +673,10 @@ fn desktop_check_uses_valid_env_binary_when_config_is_unset() {
 
 #[cfg(target_os = "macos")]
 #[test]
+/// Checks macOS .app launch discovers HOME local bin while a CLI binary does not.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 fn app_bundle_fallback_finds_home_local_bin_only_inside_macos_app() {
     let _g = serial();
     let (vault, config, home) = (temp_dir("ab-vault"), temp_dir("ab-config"), temp_dir("ab-home"));

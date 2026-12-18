@@ -601,6 +601,10 @@ mod tests {
     }
 
     #[test]
+    /// Parses `[phantom]` config and verifies the default binary is unset.
+    ///
+    /// # Panics
+    /// Panics when the TOML fixture or config default fails to parse.
     fn phantom_binary_parses_and_defaults_none() {
         let c: Config = toml::from_str("").unwrap();
         assert_eq!(c.phantom, PhantomConfig::default());

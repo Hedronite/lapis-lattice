@@ -451,6 +451,10 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Maps a document's image kind to `Hit` and falls back to the path stem when no title exists.
+    ///
+    /// # Panics
+    /// Panics when the fixture document cannot produce the expected hit.
     fn hit_from_doc_maps_image_kind_and_falls_back_to_stem() {
         let doc = Document {
             path: "notes/pic.png".into(),

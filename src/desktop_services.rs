@@ -127,6 +127,10 @@ impl Service {
         (notes::kind_of(&rel) == notes::Kind::Image).then_some(rel)
     }
 
+    /// Resolves an image target relative to the note directory, then the vault root.
+    ///
+    /// # Errors
+    /// Returns an error when a candidate path escapes the vault or is malformed.
     fn resolve_relative_image(&self, from_note: &str, target: &str) -> Result<Option<String>, String> {
         let note_candidate = note_relative(from_note, target)?;
         if let Some(rel) = self.contained_image(&note_candidate) {
@@ -140,6 +144,10 @@ impl Service {
         Ok(None)
     }
 
+    /// Resolves an image by basename through the bounded vault walk.
+    ///
+    /// # Errors
+    /// Returns an error when the vault root cannot be canonicalized or the walk fails.
     fn resolve_basename_image(&self, target: &str) -> Result<Option<String>, String> {
         let name = target.rsplit('/').next().unwrap_or(target);
         if name.is_empty() {
@@ -237,6 +245,10 @@ fn stub_document(rel: &str, kind: FileKind) -> Document {
     }
 }
 
+/// Builds the desktop document wrapper for text, HTML and Markdown content.
+///
+/// # Errors
+/// Returns an error when the document payload cannot be represented.
 fn read_document(rel: &str, kind: FileKind, original: String, readonly: bool) -> Result<Document, String> {
     let (text, properties, title) = if kind == FileKind::Markdown {
         let p = hal::parse(&original);
@@ -265,6 +277,10 @@ fn preview_stub(kind: notes::Kind) -> Option<&'static str> {
     }
 }
 
+/// Rejects external URLs, `data:` URIs and absolute paths for image targets.
+///
+/// # Errors
+/// Returns an error naming the target when it is not a vault-local path.
 fn validate_image_target(target: &str) -> Result<(), String> {
     if is_external_target(target) || target.starts_with(['/', '\\']) {
         return Err(format!("{target}: images must be vault-local paths"));
@@ -277,17 +293,29 @@ fn is_external_target(target: &str) -> bool {
     ["http:", "https:", "file:", "data:"].iter().any(|prefix| lower.starts_with(prefix))
 }
 
+/// Resolves `target` relative to the directory containing `from_note`.
+///
+/// # Errors
+/// Returns an error when `..` escapes above the workspace root.
 fn note_relative(from_note: &str, target: &str) -> Result<String, String> {
     let mut parts: Vec<String> = from_note.split('/').map(str::to_string).collect();
     parts.pop();
     join_parts(&mut parts, target)
 }
 
+/// Normalizes a vault-root-relative image target.
+///
+/// # Errors
+/// Returns an error when `..` escapes above the vault root.
 fn normalize_relative(target: &str) -> Result<String, String> {
     let mut parts: Vec<String> = Vec::new();
     join_parts(&mut parts, target)
 }
 
+/// Joins a path target onto `parts`, skipping empty and `.` segments.
+///
+/// # Errors
+/// Returns an error when a `..` segment would remove the workspace root.
 fn join_parts(parts: &mut Vec<String>, target: &str) -> Result<String, String> {
     for piece in target.split('/') {
         match piece {
@@ -364,6 +392,10 @@ fn skip_entry(name: &str) -> bool {
     name.starts_with('.') || matches!(name, "target" | "node_modules")
 }
 
+/// Walks bounded directories under `root` for files matching `name`.
+///
+/// # Errors
+/// Returns an error when `root` cannot be canonicalized or reading a candidate directory fails.
 pub(crate) fn find_basename_images(
     root: &Path,
     name: &str,

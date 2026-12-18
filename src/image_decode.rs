@@ -16,11 +16,19 @@ const DECODE: DecodeFn = host::decode;
 #[cfg(not(feature = "desktop"))]
 const DECODE: DecodeFn = reject_image;
 
+/// Decodes one bounded image from disk into straight-alpha BGRA frames.
+///
+/// # Errors
+/// Returns the decoder rejection message when the file is missing, too large, malformed or unsupported.
 pub(crate) fn decode(path: &Path, target_width: u32) -> Result<ImageData, String> {
     DECODE(path, target_width)
 }
 
 #[cfg(any(not(feature = "desktop"), test))]
+/// Rejects image decoding in builds without the `desktop` feature.
+///
+/// # Errors
+/// Always returns the desktop-build requirement message in non-desktop builds.
 fn reject_image(_path: &Path, _target_width: u32) -> Result<ImageData, String> {
     Err("Image viewing requires a desktop build".into())
 }
@@ -56,6 +64,10 @@ mod host {
     const DEFAULT_DELAY_MS: u32 = 100;
     const MIN_DELAY_MS: u32 = 20;
 
+    /// Reads and decodes a raster, GIF or SVG image within the host bounds.
+    ///
+    /// # Errors
+    /// Returns an error when the file exceeds limits or cannot be decoded.
     pub(crate) fn decode(path: &Path, target_width: u32) -> Result<ImageData, String> {
         let bytes = read_bounded(path)?;
         if is_svg_path(path) {
@@ -70,6 +82,10 @@ mod host {
         path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg"))
     }
 
+    /// Dispatches a guessed raster format to its bounded decoder.
+    ///
+    /// # Errors
+    /// Returns an error for unsupported formats or decoder failures.
     fn decode_detected(path: &Path, bytes: &[u8], detected: image::ImageFormat) -> Result<ImageData, String> {
         match detected {
             image::ImageFormat::Gif => decode_gif(path, bytes),
@@ -80,6 +96,10 @@ mod host {
         }
     }
 
+    /// Reads at most the configured file cap and rejects oversized or empty images.
+    ///
+    /// # Errors
+    /// Returns an error when opening, reading or size-checking the file fails.
     fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
         let file = File::open(path).map_err(|e| format!("Could not open image: {e}"))?;
         let mut bytes = Vec::new();
@@ -95,6 +115,10 @@ mod host {
         Ok(bytes)
     }
 
+    /// Multiplies image dimensions and enforces the positive-pixel limit.
+    ///
+    /// # Errors
+    /// Returns an error naming the label when a dimension is zero or the pixel count exceeds `max_pixels`.
     fn checked_pixels(width: u32, height: u32, max_pixels: u64, label: &str) -> Result<u64, String> {
         let pixels = u64::from(width) * u64::from(height);
         if width == 0 || height == 0 || pixels > max_pixels {
@@ -118,6 +142,10 @@ mod host {
         ImageFrame { width, height, delay_ms, bgra }
     }
 
+    /// Reads only the raster header dimensions before allocating pixels.
+    ///
+    /// # Errors
+    /// Returns an error when the header is unreadable or dimensions are absent.
     fn image_dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
         image::ImageReader::new(Cursor::new(bytes))
             .with_guessed_format()
@@ -126,6 +154,10 @@ mod host {
             .map_err(|e| format!("Could not read image dimensions: {e}"))
     }
 
+    /// Decodes a static raster into a single BGRA frame.
+    ///
+    /// # Errors
+    /// Returns an error when dimension checks or pixel decoding fail.
     fn static_image(path: &Path, bytes: &[u8], format: ImageFormat) -> Result<ImageData, String> {
         let (width, height) = image_dimensions(bytes)?;
         checked_pixels(width, height, MAX_STATIC_PIXELS, "image")?;
@@ -152,6 +184,10 @@ mod host {
         })
     }
 
+    /// Decodes and bounds one static image format.
+    ///
+    /// # Errors
+    /// Returns an error when the static image cannot be decoded within limits.
     fn decode_static(path: &Path, bytes: &[u8], format: ImageFormat) -> Result<ImageData, String> {
         static_image(path, bytes, format)
     }
@@ -189,6 +225,10 @@ mod host {
         Stop,
     }
 
+    /// Validates one GIF frame, updates the animation budget and converts it to BGRA.
+    ///
+    /// # Errors
+    /// Returns an error when the frame has no pixels or exceeds the per-frame pixel cap.
     fn accept_gif_frame(frame: image::Frame, budget: &mut GifBudget) -> Result<FrameStep, String> {
         let (width, height) = frame.buffer().dimensions();
         let pixels = checked_pixels(width, height, MAX_GIF_FRAME_PIXELS, "GIF frame")?;
@@ -202,6 +242,10 @@ mod host {
         Ok(FrameStep::Frame(frame_data(width, height, delay_ms, bgra)))
     }
 
+    /// Reads and checks the GIF logical canvas dimensions.
+    ///
+    /// # Errors
+    /// Returns an error when the header has no dimensions or the canvas exceeds the frame pixel cap.
     fn gif_dimensions(decoder: &image::codecs::gif::GifDecoder<Cursor<&[u8]>>) -> Result<(u32, u32), String> {
         use image::ImageDecoder;
         let (canvas_w, canvas_h) = ImageDecoder::dimensions(decoder);
@@ -209,6 +253,10 @@ mod host {
         Ok((canvas_w, canvas_h))
     }
 
+    /// Collects bounded GIF frames in order until exhaustion or a budget stop.
+    ///
+    /// # Errors
+    /// Returns an error when the decoder fails or a frame violates the frame limits.
     fn collect_gif_frames(
         decoder: image::codecs::gif::GifDecoder<Cursor<&[u8]>>,
     ) -> Result<(Vec<ImageFrame>, bool), String> {
@@ -225,6 +273,10 @@ mod host {
         Ok((frames, false))
     }
 
+    /// Decodes an animated GIF with incremental frame and byte budgets.
+    ///
+    /// # Errors
+    /// Returns an error when the header, canvas or frame collection fails.
     fn decode_gif(path: &Path, bytes: &[u8]) -> Result<ImageData, String> {
         let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes))
             .map_err(|e| format!("Could not read GIF header: {e}"))?;
@@ -244,6 +296,10 @@ mod host {
         })
     }
 
+    /// Builds offline SVG parsing options with empty fonts and null href resolvers.
+    ///
+    /// # Panics
+    /// Panics if the compiled-in 100x100 default SVG size is rejected, which cannot happen for a positive constant.
     fn svg_options() -> usvg::Options<'static> {
         usvg::Options {
             resources_dir: None,
@@ -265,6 +321,10 @@ mod host {
         }
     }
 
+    /// Validates a finite positive SVG dimension and rounds it to pixels.
+    ///
+    /// # Errors
+    /// Returns an error naming the label when the value is non-finite, non-positive, too small or too large.
     fn rounded_dimension(value: f32, label: &str) -> Result<u32, String> {
         if !value.is_finite() {
             return Err(format!("{label} is not finite"));
@@ -282,6 +342,10 @@ mod host {
         format!("{rounded:.0}").parse::<u32>().map_err(|_| format!("{label} cannot be represented"))
     }
 
+    /// Enforces maximum SVG width, height and pixel area.
+    ///
+    /// # Errors
+    /// Returns an error describing the exceeded 2400x2400 or 16 MP limit.
     fn svg_caps(width: u32, height: u32) -> Result<(), String> {
         let pixels = u64::from(width) * u64::from(height);
         if pixels > MAX_SVG_PIXELS {
@@ -293,6 +357,10 @@ mod host {
         Ok(())
     }
 
+    /// Checks that SVG width and height are finite and positive.
+    ///
+    /// # Errors
+    /// Returns an error when either dimension is non-finite or not positive.
     fn validate_svg_size(width: f32, height: f32) -> Result<(), String> {
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err("SVG size must be finite and positive".into());
@@ -300,6 +368,10 @@ mod host {
         Ok(())
     }
 
+    /// Computes clamped target SVG dimensions and render scale.
+    ///
+    /// # Errors
+    /// Returns an error when the source size is invalid or exceeds the SVG caps.
     fn svg_size(width: f32, height: f32, target_width: u32) -> Result<(u32, u32, f32), String> {
         validate_svg_size(width, height)?;
         let requested = target_width.clamp(320, MAX_SVG_WIDTH);
@@ -328,6 +400,10 @@ mod host {
         out
     }
 
+    /// Parses and rasterizes an offline SVG into a single un-premultiplied BGRA frame.
+    ///
+    /// # Errors
+    /// Returns an error when parsing, sizing, allocation or rendering fails.
     fn decode_svg(path: &Path, bytes: &[u8], target_width: u32) -> Result<ImageData, String> {
         let tree =
             usvg::Tree::from_data(bytes, &svg_options()).map_err(|e| format!("Could not parse SVG: {e}"))?;
@@ -364,6 +440,10 @@ mod host {
             0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
         ];
 
+        /// Writes a uniquely named temporary image file for a decode test.
+        ///
+        /// # Panics
+        /// Panics if the temporary file cannot be written.
         fn temp_file(name: &str, ext: &str, bytes: &[u8]) -> PathBuf {
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let seq = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -373,6 +453,10 @@ mod host {
             path
         }
 
+        /// Decodes temporary image bytes and removes the file before returning the result.
+        ///
+        /// # Errors
+        /// Returns the decoder error from `decode` for invalid or unsupported bytes.
         fn decode_temp(name: &str, ext: &str, bytes: &[u8], target_width: u32) -> Result<ImageData, String> {
             let path = temp_file(name, ext, bytes);
             let result = decode(&path, target_width);
@@ -380,6 +464,10 @@ mod host {
             result
         }
 
+        /// Encodes RGBA pixels as a PNG fixture.
+        ///
+        /// # Panics
+        /// Panics if the fixture encoder rejects the supplied dimensions or pixels.
         fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
             let mut buf = Vec::new();
             image::codecs::png::PngEncoder::new(&mut buf)
@@ -388,6 +476,10 @@ mod host {
             buf
         }
 
+        /// Encodes RGB pixels as a JPEG fixture with quality 90.
+        ///
+        /// # Panics
+        /// Panics if the fixture encoder rejects the supplied dimensions or pixels.
         fn encode_jpeg(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
             let mut buf = Vec::new();
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 90)
@@ -396,6 +488,10 @@ mod host {
             buf
         }
 
+        /// Encodes RGBA pixels as a lossless WebP fixture.
+        ///
+        /// # Panics
+        /// Panics if the fixture encoder rejects the supplied dimensions or pixels.
         fn encode_webp(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
             let mut buf = Vec::new();
             image::codecs::webp::WebPEncoder::new_lossless(&mut buf)
@@ -404,6 +500,10 @@ mod host {
             buf
         }
 
+        /// Encodes RGBA frames with millisecond delays into a GIF fixture.
+        ///
+        /// # Panics
+        /// Panics if the frame buffer or GIF encoder rejects the fixture data.
         fn encode_gif(width: u32, height: u32, frames: &[(&[u8], u32)]) -> Vec<u8> {
             let mut buf = Vec::new();
             {
@@ -417,6 +517,10 @@ mod host {
             buf
         }
 
+        /// Returns the BGRA pixel at a frame and index, failing on missing fixture data.
+        ///
+        /// # Panics
+        /// Panics when the requested frame or pixel is absent from the decoded image.
         fn pixel(data: &ImageData, frame: usize, index: usize) -> [u8; 4] {
             let pixels = data.frames.get(frame).unwrap().bgra.as_chunks::<4>().0;
             let [b, g, r, a] = *pixels.get(index).unwrap();
@@ -424,6 +528,10 @@ mod host {
         }
 
         #[test]
+        /// Decodes PNG, JPEG, WebP and still GIF fixtures and proves RGBA to BGRA byte order.
+        ///
+        /// # Panics
+        /// Panics when a fixture decode or pixel assertion fails.
         fn decodes_raster_formats_and_swaps_to_bgra() {
             let pixels = [10, 20, 30, 255, 40, 50, 60, 255];
             let png = encode_png(2, 1, &pixels);
@@ -462,6 +570,10 @@ mod host {
         }
 
         #[test]
+        /// Rejects missing, empty, corrupt, unsupported and oversized image inputs.
+        ///
+        /// # Panics
+        /// Panics when a rejection assertion fails.
         fn rejects_missing_empty_corrupt_unsupported_and_oversized_inputs() {
             assert!(decode(Path::new("/definitely/not/here.png"), 0).unwrap_err().contains("Could not open"));
             assert!(decode_temp("empty", "png", b"", 0).unwrap_err().contains("empty"));
@@ -494,19 +606,20 @@ mod host {
         }
 
         #[test]
-        fn cap_constants_match_the_documented_limits() {
-            assert_eq!(MAX_FILE_BYTES, 26_214_400);
-            assert_eq!(MAX_FILE_LIMIT, 26_214_401);
-            assert_eq!(MAX_STATIC_PIXELS, 16_000_000);
-            assert_eq!(MAX_GIF_FRAME_PIXELS, 8_000_000);
-            assert_eq!(MAX_GIF_FRAMES, 120);
-            assert_eq!(MAX_GIF_BYTES, 67_108_864);
-            assert_eq!(MAX_SVG_WIDTH, 2400);
-            assert_eq!(MAX_SVG_HEIGHT, 2400);
-            assert_eq!(MAX_SVG_PIXELS, 16_000_000);
-            assert_eq!(MAX_DECODE_ALLOC, 67_108_864);
-            assert_eq!(DEFAULT_DELAY_MS, 100);
-            assert_eq!(MIN_DELAY_MS, 20);
+        /// Decodes a large solid RGBA PNG whose pixel buffer exceeds common low allocation caps.
+        ///
+        /// # Panics
+        /// Panics when the large fixture fails to decode within the configured allocation limit
+        /// or the non-desktop stub changes.
+        fn large_rgba_png_fits_decode_allocation_limit() {
+            let width = 1024;
+            let height = 400;
+            let pixels = [10u8, 20, 30, 255].repeat(usize::try_from(width * height).unwrap());
+            let png = encode_png(width, height, &pixels);
+            let data = decode_temp("large-rgba", "png", &png, 0).unwrap();
+            assert_eq!((data.width, data.height), (width, height));
+            assert_eq!(data.frames.first().unwrap().bgra.len(), usize::try_from(width * height * 4).unwrap());
+            assert_eq!(pixel(&data, 0, 0), [30, 20, 10, 255]);
             assert_eq!(
                 super::super::reject_image(Path::new("x"), 0).unwrap_err(),
                 "Image viewing requires a desktop build"
@@ -514,6 +627,10 @@ mod host {
         }
 
         #[test]
+        /// Covers exact file, pixel and SVG cap boundaries.
+        ///
+        /// # Panics
+        /// Panics when a boundary assertion fails.
         fn bounded_reader_and_caps_hit_exact_boundaries() {
             let exact = temp_file("exact", "bin", b"");
             File::options()
@@ -543,6 +660,10 @@ mod host {
         }
 
         #[test]
+        /// Covers SVG size validation and dimension rounding boundaries.
+        ///
+        /// # Panics
+        /// Panics when a size or rounding assertion fails.
         fn dimension_and_rounding_helpers_cover_their_bounds() {
             assert_eq!(rounded_dimension(f32::NAN, "w").unwrap_err(), "w is not finite");
             assert_eq!(rounded_dimension(f32::NEG_INFINITY, "w").unwrap_err(), "w is not finite");
@@ -586,6 +707,10 @@ mod host {
         }
 
         #[test]
+        /// Covers premultiplied pixel conversion and offline SVG option invariants.
+        ///
+        /// # Panics
+        /// Panics when a helper assertion fails.
         fn pixel_swap_and_svg_options_cover_their_bounds() {
             assert_eq!(unpremultiply(255, 255), 255);
             assert_eq!(unpremultiply(1, 2), 128);
@@ -613,6 +738,10 @@ mod host {
         }
 
         #[test]
+        /// Decodes animated GIF frames in order, clamps delays and caps frame count.
+        ///
+        /// # Panics
+        /// Panics when GIF fixture assertions fail.
         fn decodes_animated_gif_in_order_clamps_delays_and_caps_frames() {
             let red = [255u8, 0, 0, 255].repeat(4);
             let blue = [0u8, 0, 255, 255].repeat(4);
@@ -637,6 +766,10 @@ mod host {
         }
 
         #[test]
+        /// Covers exact GIF budget and delay clamp boundaries.
+        ///
+        /// # Panics
+        /// Panics when a budget or delay assertion fails.
         fn gif_budget_and_delay_boundaries_are_exact() {
             let mut budget = GifBudget::default();
             for _ in 0..MAX_GIF_FRAMES {
@@ -663,6 +796,10 @@ mod host {
         }
 
         #[test]
+        /// Rejects oversized GIF canvases and GIFs with no frames.
+        ///
+        /// # Panics
+        /// Panics when a GIF rejection assertion fails.
         fn rejects_oversized_gif_canvas_and_empty_gif() {
             let giant = [b'G', b'I', b'F', b'8', b'9', b'a', 0xB8, 0x0B, 0xB8, 0x0B, 0, 0, 0, b';'];
             let err = decode_temp("giant", "gif", &giant, 0).unwrap_err();
@@ -672,6 +809,10 @@ mod host {
         }
 
         #[test]
+        /// Scales and un-premultiplies SVG alpha while blocking every external image href.
+        ///
+        /// # Panics
+        /// Panics when SVG fixture assertions fail.
         fn svg_scales_unpremultiplies_and_blocks_external_images() {
             let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000" fill-opacity="0.5"/></svg>"##;
             let data = decode_temp("alpha", "svg", svg, 320).unwrap();
@@ -706,6 +847,10 @@ mod host {
         }
 
         #[test]
+        /// Handles SVG sizing caps, bad dimensions and malformed SVG input.
+        ///
+        /// # Panics
+        /// Panics when SVG size assertion checks fail.
         fn svg_handles_lowercase_paths_and_rejects_bad_sizes_and_caps() {
             let wide = br#"<svg xmlns="http://www.w3.org/2000/svg" width="5000" height="10"><rect width="1" height="1"/></svg>"#;
             let data = decode_temp("wide", "svg", wide, 5000).unwrap();

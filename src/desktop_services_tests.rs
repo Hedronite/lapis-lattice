@@ -601,6 +601,10 @@ const TINY_RED_PNG: [u8; 70] = [
 ];
 
 #[tokio::test]
+/// Checks image documents stay read-only stubs and preview labels carry no mojibake.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 async fn image_documents_are_readonly_stubs_and_preview_without_mojibake() {
     let (root, service) = fixture();
     std::fs::write(root.join("diagram.png"), TINY_RED_PNG).unwrap();
@@ -627,6 +631,10 @@ async fn image_documents_are_readonly_stubs_and_preview_without_mojibake() {
 }
 
 #[tokio::test]
+/// Checks `read_image` stays vault-contained and rejects non-image files.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 async fn read_image_is_vault_contained_and_rejects_non_images() {
     let (root, service) = fixture();
     let outside = root.with_extension("outside-image.png");
@@ -659,6 +667,10 @@ async fn read_image_is_vault_contained_and_rejects_non_images() {
 }
 
 #[tokio::test]
+/// Checks `resolve_image` resolves note-relative and vault-root targets.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 async fn resolve_image_handles_relative_and_root_targets() {
     let (root, service) = fixture();
     std::fs::create_dir_all(root.join("notes")).unwrap();
@@ -700,6 +712,10 @@ async fn resolve_image_handles_relative_and_root_targets() {
 }
 
 #[tokio::test]
+/// Checks the basename walk is bounded and skips cache directories.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 async fn resolve_image_basename_walk_is_bounded_and_skips_caches() {
     let (root, service) = fixture();
     for dir in ["a", "b", "dir.png", ".hidden", "target", "node_modules"] {
@@ -743,6 +759,10 @@ async fn resolve_image_basename_walk_is_bounded_and_skips_caches() {
 }
 
 #[tokio::test]
+/// Checks note-relative and vault-root image paths win over basename matches.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
 async fn resolve_image_prefers_note_relative_and_root_paths_before_basename() {
     let (root, service) = fixture();
     for dir in ["notes", "images", "other", "deep"] {
