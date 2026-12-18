@@ -163,7 +163,7 @@ jobs:
           trap 'rm -rf "${tmp}"' EXIT
           curl --fail --silent --show-error --location --output "${tmp}/${archive}" "${base}/${archive}"
           curl --fail --silent --show-error --location --output "${tmp}/SHA256SUMS" "${base}/SHA256SUMS"
-          line="$(grep -E "  ${archive//./\\.}\\$" "${tmp}/SHA256SUMS")"
+          line="$(grep -E "  ${archive//./\\.}\$" "${tmp}/SHA256SUMS")"
           if [ -z "${line}" ]; then
             echo "SHA256SUMS has no entry for ${archive}" >&2
             exit 1
