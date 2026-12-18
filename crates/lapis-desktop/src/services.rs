@@ -9,6 +9,8 @@ pub enum FileKind {
     Yaml,
     Html,
     Pdf,
+    /// Image file decoded by the bounded host decoder.
+    Image,
     Source,
 }
 
@@ -202,6 +204,24 @@ pub trait WorkspaceServices: Send + Sync {
     fn pdf_page(&self, _path: &str, _page: u32, _width: u32, _cancel: ArcCancel) -> Result<PdfPage, String> {
         Err("PDF page rendering is unavailable in this service".into())
     }
+    /// Decode one vault image with the host's bounded decoder.
+    ///
+    /// # Errors
+    ///
+    /// Returns the host's error when the path is outside the vault, is not an
+    /// image, or image decoding is unavailable in this service.
+    fn read_image(&self, _path: &str, _target_width: u32) -> Result<ImageData, String> {
+        Err("Image viewing is unavailable in this service".into())
+    }
+    /// Resolve an image target from a note, vault root or unique basename.
+    ///
+    /// # Errors
+    ///
+    /// Returns the host's error when the target is ambiguous or resolution is
+    /// unavailable in this service.
+    fn resolve_image(&self, _from_note: &str, _target: &str) -> Result<Option<String>, String> {
+        Err("Image links are unavailable in this service".into())
+    }
 
     // Notes workflows. Each returns the vault-relative path it produced or acted on.
     fn templates(&self) -> Result<Vec<TemplateInfo>, String> {
@@ -245,6 +265,54 @@ pub trait WorkspaceServices: Send + Sync {
     fn changed_paths(&self) -> Vec<String> {
         vec![]
     }
+}
+
+/// Image container format understood by the bounded host decoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ImageFormat {
+    /// JPEG still image.
+    Jpeg,
+    /// PNG still image.
+    Png,
+    /// WebP still image.
+    Webp,
+    /// GIF image or animation.
+    Gif,
+    /// SVG vector image rendered offline.
+    Svg,
+}
+
+/// One decoded image frame in straight-alpha BGRA byte order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageFrame {
+    /// Frame width in pixels.
+    pub width: u32,
+    /// Frame height in pixels.
+    pub height: u32,
+    /// Display delay in milliseconds (at least 20 on animated frames).
+    pub delay_ms: u32,
+    /// Row-major BGRA pixels, `width * height * 4` bytes.
+    pub bgra: Vec<u8>,
+}
+
+/// Decoded image bytes from the host, ready for a GPUI `RenderImage`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageData {
+    /// Canvas width in pixels.
+    pub width: u32,
+    /// Canvas height in pixels.
+    pub height: u32,
+    /// Source image format.
+    pub format: ImageFormat,
+    /// Raw source file size in bytes.
+    pub byte_len: u64,
+    /// One or more BGRA frames.
+    pub frames: Vec<ImageFrame>,
+    /// True when an animated GIF stopped at the frame or byte cap.
+    pub truncated_frames: bool,
+    /// File revision fingerprint from the host.
+    pub revision: String,
 }
 
 /// Pixel dimensions are bounded independently of the document's page count.
@@ -391,5 +459,47 @@ mod tests {
         assert_eq!(service.trash_list().unwrap_err(), "Trash is unavailable in this service");
         assert_eq!(service.restore("a.md").unwrap_err(), "Trash is unavailable in this service");
         assert!(service.changed_paths().is_empty());
+    }
+
+    /// # Panics
+    /// Panics when the plain image types lose their fields.
+    #[test]
+    fn image_types_keep_plain_fields() {
+        let frame = ImageFrame { width: 2, height: 1, delay_ms: 100, bgra: vec![1, 2, 3, 4, 5, 6, 7, 8] };
+        assert_eq!((frame.width, frame.height, frame.delay_ms), (2, 1, 100));
+        assert_eq!(frame.bgra.len(), 8);
+        let data = ImageData {
+            width: 2,
+            height: 1,
+            format: ImageFormat::Png,
+            byte_len: 42,
+            frames: vec![frame],
+            truncated_frames: false,
+            revision: "rev".into(),
+        };
+        assert_eq!((data.width, data.height, data.format, data.byte_len), (2, 1, ImageFormat::Png, 42));
+        assert_eq!(data.frames.len(), 1);
+        assert!(!data.truncated_frames);
+        assert_eq!(data.revision, "rev");
+        let formats =
+            [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::Webp, ImageFormat::Gif, ImageFormat::Svg];
+        assert_eq!(formats.len(), 5);
+        assert_eq!(ImageFormat::Jpeg, ImageFormat::Jpeg);
+        assert_ne!(ImageFormat::Png, ImageFormat::Svg);
+    }
+
+    /// # Panics
+    /// Panics when the image workspace defaults answer unexpectedly.
+    #[test]
+    fn image_workspace_defaults_stay_available() {
+        let service = Defaults;
+        assert_eq!(
+            service.read_image("a.png", 800).unwrap_err(),
+            "Image viewing is unavailable in this service"
+        );
+        assert_eq!(
+            service.resolve_image("a.md", "a.png").unwrap_err(),
+            "Image links are unavailable in this service"
+        );
     }
 }

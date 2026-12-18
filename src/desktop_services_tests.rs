@@ -591,3 +591,203 @@ async fn fast_search_reindex_tags_and_periods_round_trip() {
     std::fs::remove_dir_all(root).unwrap();
     result.unwrap();
 }
+
+const TINY_RED_PNG: [u8; 70] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+    0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00,
+    0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05,
+    0x00, 0x01, 0xff, 0x56, 0xc7, 0x2f, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+    0x60, 0x82,
+];
+
+#[tokio::test]
+/// Checks image documents stay read-only stubs and preview labels carry no mojibake.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
+async fn image_documents_are_readonly_stubs_and_preview_without_mojibake() {
+    let (root, service) = fixture();
+    std::fs::write(root.join("diagram.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("page.html"), "<h1>Title</h1><p>Body</p>").unwrap();
+    std::fs::write(root.join("notes.txt"), "plain source text").unwrap();
+    std::fs::write(root.join("notes.md"), "# Notes\n").unwrap();
+    let doc = service.read("diagram.png").unwrap();
+    assert_eq!(doc.kind, FileKind::Image);
+    assert!(doc.readonly);
+    assert_eq!(doc.title, "diagram");
+    assert_eq!(doc.text, "");
+    assert_eq!(doc.original, "");
+    assert_eq!(doc.properties.get("format").and_then(|v| v.as_str()), Some("Image"));
+    assert_eq!(service.graph_preview("diagram.png").unwrap(), "Image · Open to view");
+    assert!(service.graph_preview("notes.md").unwrap().contains("Notes"));
+    let html = service.read("page.html").unwrap();
+    assert_eq!(html.kind, FileKind::Html);
+    assert!(html.readonly);
+    let source = service.read("notes.txt").unwrap();
+    assert_eq!(source.kind, FileKind::Source);
+    assert!(!source.readonly);
+    assert_eq!(source.text, "plain source text");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+/// Checks `read_image` stays vault-contained and rejects non-image files.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
+async fn read_image_is_vault_contained_and_rejects_non_images() {
+    let (root, service) = fixture();
+    let outside = root.with_extension("outside-image.png");
+    std::fs::write(&outside, TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("pic.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("note.md"), "# hi\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, root.join("escape.png")).unwrap();
+    assert_eq!(service.read_image("note.md", 320).unwrap_err(), "The selected file is not an image");
+    let err = service.read_image("../outside-image.png", 320).unwrap_err();
+    assert!(err.contains("outside") || err.contains("not found") || err.contains("invalid"), "{err}");
+    assert!(service.read_image("/etc/passwd", 320).is_err());
+    #[cfg(unix)]
+    assert!(service.read_image("escape.png", 320).is_err());
+    assert!(service.read_image("missing.png", 320).is_err());
+    let result = service.read_image("pic.png", 320);
+    #[cfg(not(feature = "desktop"))]
+    assert_eq!(result.unwrap_err(), "Image viewing requires a desktop build");
+    #[cfg(feature = "desktop")]
+    {
+        let data = result.unwrap();
+        assert_eq!(data.format, lapis_desktop::services::ImageFormat::Png);
+        assert_eq!((data.width, data.height), (1, 1));
+        assert_eq!(data.frames.len(), 1);
+        assert_eq!(data.frames.first().unwrap().bgra, vec![0, 0, 255, 255]);
+        assert!(!data.revision.is_empty());
+    }
+    std::fs::remove_file(&outside).ok();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+/// Checks `resolve_image` resolves note-relative and vault-root targets.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
+async fn resolve_image_handles_relative_and_root_targets() {
+    let (root, service) = fixture();
+    std::fs::create_dir_all(root.join("notes")).unwrap();
+    std::fs::create_dir_all(root.join("images")).unwrap();
+    std::fs::write(root.join("notes/note.md"), "# N\n").unwrap();
+    std::fs::write(root.join("notes/local.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("images/pic.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("doc.md"), "# D\n").unwrap();
+    assert_eq!(
+        service.resolve_image("notes/note.md", "local.png").unwrap().as_deref(),
+        Some("notes/local.png")
+    );
+    assert_eq!(
+        service.resolve_image("notes/note.md", "../images/pic.png").unwrap().as_deref(),
+        Some("images/pic.png")
+    );
+    assert_eq!(
+        service.resolve_image("other.md", "images/pic.png").unwrap().as_deref(),
+        Some("images/pic.png")
+    );
+    assert_eq!(service.resolve_image("other.md", "pic.png").unwrap().as_deref(), Some("images/pic.png"));
+    assert_eq!(service.resolve_image("other.md", " ").unwrap(), None);
+    assert_eq!(service.resolve_image("other.md", "doc.md").unwrap(), None);
+    assert_eq!(service.resolve_image("other.md", "missing.png").unwrap(), None);
+    assert_eq!(service.resolve_image("notes/note.md", "../missing.png").unwrap(), None);
+    assert_eq!(service.resolve_image("other.md", ".").unwrap_err(), ".: empty image path");
+    for bad in [
+        "../outside.png",
+        "/etc/passwd",
+        "http://x/a.png",
+        "HTTPS://x/a.png",
+        "file:///etc/passwd",
+        "data:image/png;base64,AA",
+        "\\etc\\passwd",
+    ] {
+        assert!(service.resolve_image("other.md", bad).is_err(), "{bad}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+/// Checks the basename walk is bounded and skips cache directories.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
+async fn resolve_image_basename_walk_is_bounded_and_skips_caches() {
+    let (root, service) = fixture();
+    for dir in ["a", "b", "dir.png", ".hidden", "target", "node_modules"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("a/dup.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("b/dup.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("images.png"), TINY_RED_PNG).unwrap();
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join("sub/pic.png"), TINY_RED_PNG).unwrap();
+    std::fs::create_dir_all(root.join("sub/deeper")).unwrap();
+    std::fs::write(root.join("sub/deeper/deep.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join(".hidden/pic.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("target/pic.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("node_modules/pic.png"), TINY_RED_PNG).unwrap();
+    let outside = root.with_extension("outside-resolve.png");
+    std::fs::write(&outside, TINY_RED_PNG).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, root.join("notes-escape.png")).unwrap();
+    let err = service.resolve_image("other.md", "dup.png").unwrap_err();
+    assert!(err.contains("a/dup.png") && err.contains("b/dup.png"), "{err}");
+    assert_eq!(service.resolve_image("other.md", "pic.png").unwrap().as_deref(), Some("sub/pic.png"));
+    assert_eq!(service.resolve_image("other.md", "notes-escape.png").unwrap(), None);
+    assert_eq!(service.resolve_image("other.md", "dir.png").unwrap(), None);
+    assert_eq!(service.resolve_image("other.md", "dir/").unwrap(), None);
+    let bounds_root = root.canonicalize().unwrap();
+    let bounded = find_basename_images(&bounds_root, "pic.png", 100, 2).unwrap();
+    assert_eq!(bounded, vec!["sub/pic.png".to_string()]);
+    assert_eq!(find_basename_images(&bounds_root, "pic.png", 100, 1).unwrap(), vec!["sub/pic.png"]);
+    assert_eq!(find_basename_images(&bounds_root, "deep.png", 100, 1).unwrap(), Vec::<String>::new());
+    assert_eq!(find_basename_images(&bounds_root, "deep.png", 100, 2).unwrap(), vec!["sub/deeper/deep.png"]);
+    assert!(find_basename_images(&bounds_root, "pic.png", 100, 0).unwrap().is_empty());
+    let total = std::fs::read_dir(&bounds_root).unwrap().count();
+    assert_eq!(find_basename_images(&bounds_root, "images.png", total, 1).unwrap(), vec!["images.png"]);
+    assert!(find_basename_images(&bounds_root, "images.png", total - 1, 1).unwrap().is_empty());
+    assert!(find_basename_images(&bounds_root, "pic.png", 2, 8).unwrap().is_empty());
+    assert!(skip_entry(".git") && skip_entry("target") && skip_entry("node_modules"));
+    assert!(!skip_entry("images"));
+    std::fs::remove_file(&outside).ok();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+/// Checks note-relative and vault-root image paths win over basename matches.
+///
+/// # Panics
+/// Panics when fixture setup or assertions fail.
+async fn resolve_image_prefers_note_relative_and_root_paths_before_basename() {
+    let (root, service) = fixture();
+    for dir in ["notes", "images", "other", "deep"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("notes/note.md"), "# N\n").unwrap();
+    std::fs::write(root.join("other.md"), "# O\n").unwrap();
+    std::fs::write(root.join("notes/a.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("a.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("images/b.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("other/b.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("deep/c.png"), TINY_RED_PNG).unwrap();
+    std::fs::write(root.join("other/c.png"), TINY_RED_PNG).unwrap();
+    assert_eq!(service.resolve_image("notes/note.md", "a.png").unwrap().as_deref(), Some("notes/a.png"));
+    assert_eq!(
+        service.resolve_image("notes/note.md", "../deep/c.png").unwrap().as_deref(),
+        Some("deep/c.png")
+    );
+    assert_eq!(
+        service.resolve_image("notes/note.md", "images/b.png").unwrap().as_deref(),
+        Some("images/b.png")
+    );
+    let err = service.resolve_image("other.md", "b.png").unwrap_err();
+    assert!(err.contains("images/b.png") && err.contains("other/b.png"), "{err}");
+    let err = service.resolve_image("other.md", "c.png").unwrap_err();
+    assert!(err.contains("deep/c.png") && err.contains("other/c.png"), "{err}");
+    std::fs::remove_dir_all(root).unwrap();
+}

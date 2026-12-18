@@ -18,9 +18,23 @@ use crate::hal;
 pub enum Kind {
     Markdown,
     Pdf,
+    Image,
     Html,
     Yaml,
     Source,
+}
+
+impl Kind {
+    pub(crate) fn kind_str(self) -> &'static str {
+        match self {
+            Kind::Markdown => "markdown",
+            Kind::Pdf => "pdf",
+            Kind::Image => "image",
+            Kind::Html => "html",
+            Kind::Yaml => "yaml",
+            Kind::Source => "source",
+        }
+    }
 }
 
 pub fn kind_of(path: &str) -> Kind {
@@ -32,6 +46,7 @@ pub fn kind_of(path: &str) -> Kind {
     match ext.as_str() {
         "md" | "markdown" => Kind::Markdown,
         "pdf" => Kind::Pdf,
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "svg" => Kind::Image,
         "html" | "htm" => Kind::Html,
         "yaml" | "yml" => Kind::Yaml,
         _ => Kind::Source,
@@ -145,31 +160,12 @@ fn read_impl(root: &Path, rel: &str, display: bool) -> Result<Note> {
     let updated_at =
         meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
 
+    if kind == Kind::Image {
+        return Ok(image_note(&path, size, updated_at));
+    }
+
     if kind == Kind::Pdf {
-        // Read-through with pdf-extract (pure Rust, MIT). The lattice's
-        // tome_indexer.py owns PDF *indexing*; this is the on-demand text
-        // for `read` / MCP read_note, never a second crawler.
-        let (body, pages) = if display {
-            pdf_extract::extract_text_by_pages(&abs).map(|pages| (display_pdf_pages(&pages), pages.len()))
-        } else {
-            pdf_text(&abs)
-        }
-        .map_err(|e| LapisError::Usage(format!("{path}: pdf: {e}")))?;
-        let hash = std::fs::read(&abs).map(|b| content_hash(&b)).unwrap_or_default();
-        return Ok(Note {
-            title: stem_of(&path),
-            path,
-            kind,
-            hal: Map::new(),
-            hal_valid: true,
-            hal_error: None,
-            tags: Vec::new(),
-            body,
-            size,
-            updated_at,
-            hash,
-            pages: Some(pages),
-        });
+        return pdf_note(&path, &abs, size, updated_at, display);
     }
 
     let bytes = std::fs::read(&abs)?;
@@ -196,6 +192,57 @@ fn read_impl(root: &Path, rel: &str, display: bool) -> Result<Note> {
     };
 
     Ok(Note { path, kind, title, hal, hal_valid, hal_error, tags, body, size, updated_at, hash, pages: None })
+}
+
+/// Extracts PDF text for terminal display or CLI reads with page markers.
+///
+/// Read-through with pdf-extract (pure Rust, MIT). The lattice's
+/// tome_indexer.py owns PDF *indexing*; this is the on-demand text
+/// for `read` / MCP read_note, never a second crawler.
+///
+/// # Errors
+/// Returns an error when the PDF cannot be read or extracted.
+fn pdf_note(path: &str, abs: &Path, size: u64, updated_at: Option<u64>, display: bool) -> Result<Note> {
+    let (body, pages) = if display {
+        pdf_extract::extract_text_by_pages(abs).map(|pages| (display_pdf_pages(&pages), pages.len()))
+    } else {
+        pdf_text(abs)
+    }
+    .map_err(|e| LapisError::Usage(format!("{path}: pdf: {e}")))?;
+    let hash = std::fs::read(abs).map(|b| content_hash(&b)).unwrap_or_default();
+    Ok(Note {
+        title: stem_of(path),
+        path: path.to_string(),
+        kind: Kind::Pdf,
+        hal: Map::new(),
+        hal_valid: true,
+        hal_error: None,
+        tags: Vec::new(),
+        body,
+        size,
+        updated_at,
+        hash,
+        pages: Some(pages),
+    })
+}
+
+/// Bounded metadata stub: images are decoded and displayed by the desktop
+/// viewer, never read as UTF-8 text or dumped as raw SVG/XML.
+fn image_note(path: &str, size: u64, updated_at: Option<u64>) -> Note {
+    Note {
+        title: stem_of(path),
+        path: path.to_string(),
+        kind: Kind::Image,
+        hal: Map::new(),
+        hal_valid: true,
+        hal_error: None,
+        tags: Vec::new(),
+        body: "Image · Open to view".into(),
+        size,
+        updated_at,
+        hash: String::new(),
+        pages: None,
+    }
 }
 
 /// Name of [`content_hash`]. The hash string is `{HASH_ALGO}:{hex}`.
@@ -529,6 +576,14 @@ mod tests {
         assert_eq!(n.title, "notes");
         assert_eq!(n.kind, Kind::Source);
         assert_eq!(n.body, "just text");
+        std::fs::write(v.join("notes/raw.txt"), "# Not A Markdown Title\n").unwrap();
+        let raw = read(&v, "notes/raw.txt").unwrap();
+        assert_eq!(raw.kind, Kind::Source);
+        assert_eq!(raw.title, "raw");
+        std::fs::write(v.join("notes/page.html"), "# Not A Page Title\n").unwrap();
+        let page = read(&v, "notes/page.html").unwrap();
+        assert_eq!(page.kind, Kind::Html);
+        assert_eq!(page.title, "page");
         let _ = std::fs::remove_dir_all(&v);
     }
 
@@ -668,5 +723,41 @@ mod tests {
         assert_eq!(kind_of("a/b.PDF"), Kind::Pdf);
         assert_eq!(kind_of("a/b.html"), Kind::Html);
         assert_eq!(kind_of("a/b.rs"), Kind::Source);
+        for name in ["p.JPG", "p.jpeg", "p.png", "p.webp", "p.gif", "p.SVG"] {
+            assert_eq!(kind_of(name), Kind::Image, "{name}");
+        }
+        for (kind, word) in [
+            (Kind::Markdown, "markdown"),
+            (Kind::Pdf, "pdf"),
+            (Kind::Image, "image"),
+            (Kind::Html, "html"),
+            (Kind::Yaml, "yaml"),
+            (Kind::Source, "source"),
+        ] {
+            assert_eq!(kind.kind_str(), word);
+        }
+    }
+
+    #[test]
+    /// Checks image notes expose bounded metadata stubs without raw SVG text.
+    ///
+    /// # Panics
+    /// Panics when fixture setup or assertions fail.
+    fn image_read_is_a_bounded_stub_not_text_or_svg() {
+        let v = tmp_vault();
+        std::fs::write(v.join("notes/diagram.svg"), "<svg><text>secret-svg-body</text></svg>").unwrap();
+        let n = read(&v, "notes/diagram.svg").unwrap();
+        assert_eq!(n.kind, Kind::Image);
+        assert_eq!(n.title, "diagram");
+        assert_eq!(n.body, "Image · Open to view");
+        assert!(!n.body.contains("secret-svg-body"));
+        assert!(n.hash.is_empty());
+        assert_eq!(n.size, u64::try_from("<svg><text>secret-svg-body</text></svg>".len()).unwrap());
+        assert_eq!(read_for_tui(&v, "notes/diagram.svg").unwrap().body, n.body);
+        let meta = std::fs::metadata(v.join("notes/diagram.svg")).unwrap();
+        let expected =
+            u64::try_from(meta.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap();
+        assert_eq!(n.updated_at, Some(expected));
+        std::fs::remove_dir_all(&v).ok();
     }
 }

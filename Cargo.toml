@@ -21,7 +21,14 @@ path = "src/main.rs"
 [features]
 default = []
 # GPUI desktop shell. Off by default: `lapis desktop` then reports it is not built in.
-desktop = ["lapis-desktop/gpui", "dep:pdfium-render"]
+desktop = [
+    "lapis-desktop/gpui",
+    "dep:pdfium-render",
+    "dep:image",
+    "dep:resvg",
+    "dep:usvg",
+    "dep:tiny-skia",
+]
 # Page-spanned PDF trees, eval harness, and MCP tools. Off by default.
 # MCP tools also need LAPIS_TOME=1 at runtime. `lapis tome` needs this feature.
 tome = ["dep:tome-tree", "dep:tome-eval"]
@@ -32,6 +39,11 @@ base64 = "0.22"
 lapis-desktop = { path = "crates/lapis-desktop" }
 lapis-lattice = { path = "crates/lapis-lattice", version = "0.6.0" }
 lapis-notes = { path = "crates/lapis-notes" }
+# Image decoding is desktop-only; off in the default CLI build.
+image = { version = "0.25", optional = true, default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+resvg = { version = "0.46", optional = true, default-features = false }
+usvg = { version = "0.46", optional = true, default-features = false }
+tiny-skia = { version = "0.11", optional = true }
 # The Lua plugin host (L1): Luau with its sandbox, in this crate only.
 mlua = { version = "=0.12.3", features = ["luau"] }
 tome-eval = { path = "crates/tome-eval", optional = true }

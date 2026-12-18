@@ -116,6 +116,51 @@ impl Service {
         }
         Ok(path)
     }
+
+    fn contained_image(&self, candidate: &str) -> Option<String> {
+        let root = self.ctx.vault.root.canonicalize().ok()?;
+        let abs = self.contained(candidate).ok()?;
+        if !abs.is_file() {
+            return None;
+        }
+        let rel = abs.strip_prefix(&root).ok()?.to_string_lossy().replace('\\', "/");
+        (notes::kind_of(&rel) == notes::Kind::Image).then_some(rel)
+    }
+
+    /// Resolves an image target relative to the note directory, then the vault root.
+    ///
+    /// # Errors
+    /// Returns an error when a candidate path escapes the vault or is malformed.
+    fn resolve_relative_image(&self, from_note: &str, target: &str) -> Result<Option<String>, String> {
+        let note_candidate = note_relative(from_note, target)?;
+        if let Some(rel) = self.contained_image(&note_candidate) {
+            return Ok(Some(rel));
+        }
+        if let Ok(root_candidate) = normalize_relative(target)
+            && let Some(rel) = self.contained_image(&root_candidate)
+        {
+            return Ok(Some(rel));
+        }
+        Ok(None)
+    }
+
+    /// Resolves an image by basename through the bounded vault walk.
+    ///
+    /// # Errors
+    /// Returns an error when the vault root cannot be canonicalized or the walk fails.
+    fn resolve_basename_image(&self, target: &str) -> Result<Option<String>, String> {
+        let name = target.rsplit('/').next().unwrap_or(target);
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let root = self.ctx.vault.root.canonicalize().map_err(|e| self.vault_relative(e.to_string()))?;
+        let found = find_basename_images(&root, name, MAX_BASENAME_ENTRIES, MAX_BASENAME_DEPTH)?;
+        match found.as_slice() {
+            [] => Ok(None),
+            [one] => Ok(Some(one.clone())),
+            _ => Err(format!("{target} matches more than one image: {}", found.join(", "))),
+        }
+    }
 }
 
 fn repo_lang(row: &crate::phantom::client::CodeRepo) -> String {
@@ -173,6 +218,198 @@ fn client_request(request: &CodeGraphRequest) -> crate::phantom::client::CodeGra
     }
 }
 
+const MAX_BASENAME_ENTRIES: usize = 50_000;
+const MAX_BASENAME_DEPTH: usize = 32;
+
+fn file_kind(rel: &str) -> FileKind {
+    match notes::kind_of(rel) {
+        notes::Kind::Markdown => FileKind::Markdown,
+        notes::Kind::Yaml => FileKind::Yaml,
+        notes::Kind::Html => FileKind::Html,
+        notes::Kind::Pdf => FileKind::Pdf,
+        notes::Kind::Image => FileKind::Image,
+        notes::Kind::Source => FileKind::Source,
+    }
+}
+
+fn stub_document(rel: &str, kind: FileKind) -> Document {
+    let format = if kind == FileKind::Pdf { "PDF" } else { "Image" };
+    Document {
+        path: rel.into(),
+        kind,
+        title: Path::new(rel).file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+        text: String::new(),
+        original: String::new(),
+        properties: serde_json::json!({ "format": format }),
+        readonly: true,
+    }
+}
+
+/// Builds the desktop document wrapper for text, HTML and Markdown content.
+///
+/// # Errors
+/// Returns an error when the document payload cannot be represented.
+fn read_document(rel: &str, kind: FileKind, original: String, readonly: bool) -> Result<Document, String> {
+    let (text, properties, title) = if kind == FileKind::Markdown {
+        let p = hal::parse(&original);
+        let title = hal::title_from_hal(&p.hal);
+        (hal::raw_parts(&original).1.to_string(), serde_json::Value::Object(p.hal), title)
+    } else {
+        (original.clone(), serde_json::json!({}), None)
+    };
+    Ok(Document {
+        path: rel.into(),
+        kind,
+        text,
+        original,
+        properties,
+        title: title
+            .unwrap_or_else(|| Path::new(rel).file_stem().unwrap_or_default().to_string_lossy().into_owned()),
+        readonly,
+    })
+}
+
+fn preview_stub(kind: notes::Kind) -> Option<&'static str> {
+    match kind {
+        notes::Kind::Pdf => Some("PDF reference · Open to read"),
+        notes::Kind::Image => Some("Image · Open to view"),
+        _ => None,
+    }
+}
+
+/// Rejects external URLs, `data:` URIs and absolute paths for image targets.
+///
+/// # Errors
+/// Returns an error naming the target when it is not a vault-local path.
+fn validate_image_target(target: &str) -> Result<(), String> {
+    if is_external_target(target) || target.starts_with(['/', '\\']) {
+        return Err(format!("{target}: images must be vault-local paths"));
+    }
+    Ok(())
+}
+
+fn is_external_target(target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    ["http:", "https:", "file:", "data:"].iter().any(|prefix| lower.starts_with(prefix))
+}
+
+/// Resolves `target` relative to the directory containing `from_note`.
+///
+/// # Errors
+/// Returns an error when `..` escapes above the workspace root.
+fn note_relative(from_note: &str, target: &str) -> Result<String, String> {
+    let mut parts: Vec<String> = from_note.split('/').map(str::to_string).collect();
+    parts.pop();
+    join_parts(&mut parts, target)
+}
+
+/// Normalizes a vault-root-relative image target.
+///
+/// # Errors
+/// Returns an error when `..` escapes above the vault root.
+fn normalize_relative(target: &str) -> Result<String, String> {
+    let mut parts: Vec<String> = Vec::new();
+    join_parts(&mut parts, target)
+}
+
+/// Joins a path target onto `parts`, skipping empty and `.` segments.
+///
+/// # Errors
+/// Returns an error when a `..` segment would remove the workspace root.
+fn join_parts(parts: &mut Vec<String>, target: &str) -> Result<String, String> {
+    for piece in target.split('/') {
+        match piece {
+            "" | "." => {}
+            ".." => {
+                parts.pop().ok_or_else(|| format!("{target}: target is outside the workspace"))?;
+            }
+            piece => parts.push(piece.to_string()),
+        }
+    }
+    if parts.is_empty() {
+        return Err(format!("{target}: empty image path"));
+    }
+    Ok(parts.join("/"))
+}
+
+struct ImageWalk {
+    root: PathBuf,
+    name: String,
+    seen: usize,
+    max_entries: usize,
+    found: Vec<String>,
+}
+
+impl ImageWalk {
+    fn visit_dir(&mut self, dir: &Path, depth: usize, max_depth: usize) {
+        if depth > max_depth {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let children = self.children(entries);
+        if self.seen > self.max_entries {
+            return;
+        }
+        for path in children.into_iter().rev() {
+            self.visit_path(&path, depth, max_depth);
+        }
+    }
+
+    fn children(&mut self, entries: std::fs::ReadDir) -> Vec<PathBuf> {
+        let mut children = Vec::new();
+        for entry in entries.flatten() {
+            self.seen += 1;
+            let name_os = entry.file_name();
+            let text = name_os.to_string_lossy();
+            if skip_entry(&text) {
+                continue;
+            }
+            children.push(entry.path());
+        }
+        children.sort();
+        children
+    }
+
+    fn visit_path(&mut self, path: &Path, depth: usize, max_depth: usize) {
+        let Ok(meta) = std::fs::symlink_metadata(path) else { return };
+        if meta.is_dir() {
+            self.visit_dir(path, depth + 1, max_depth);
+            return;
+        }
+        if !meta.is_file() || path.file_name().and_then(|n| n.to_str()) != Some(self.name.as_str()) {
+            return;
+        }
+        let Ok(abs) = path.canonicalize() else { return };
+        let Ok(rel) = abs.strip_prefix(&self.root) else { return };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        if notes::kind_of(&rel) == notes::Kind::Image {
+            self.found.push(rel);
+        }
+    }
+}
+
+fn skip_entry(name: &str) -> bool {
+    name.starts_with('.') || matches!(name, "target" | "node_modules")
+}
+
+/// Walks bounded directories under `root` for files matching `name`.
+///
+/// # Errors
+/// Returns an error when `root` cannot be canonicalized or reading a candidate directory fails.
+pub(crate) fn find_basename_images(
+    root: &Path,
+    name: &str,
+    max_entries: usize,
+    max_depth: usize,
+) -> Result<Vec<String>, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let mut walk = ImageWalk { root, name: name.to_string(), seen: 0, max_entries, found: Vec::new() };
+    walk.visit_dir(walk.root.clone().as_path(), 0, max_depth);
+    walk.found.sort();
+    walk.found.dedup();
+    Ok(walk.found)
+}
+
 impl WorkspaceServices for Service {
     fn load_session(&self) -> Result<Option<lapis_desktop::session::Session>, String> {
         let config = crate::config::config_path().ok_or("No configuration directory for workspace state")?;
@@ -209,47 +446,17 @@ impl WorkspaceServices for Service {
 
     fn read(&self, rel: &str) -> Result<Document, String> {
         let abs = self.contained(rel)?;
-        let kind = match notes::kind_of(rel) {
-            notes::Kind::Markdown => FileKind::Markdown,
-            notes::Kind::Yaml => FileKind::Yaml,
-            notes::Kind::Html => FileKind::Html,
-            notes::Kind::Pdf => FileKind::Pdf,
-            notes::Kind::Source => FileKind::Source,
-        };
-        if kind == FileKind::Pdf {
-            return Ok(Document {
-                path: rel.into(),
-                kind,
-                title: Path::new(rel).file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-                text: String::new(),
-                original: String::new(),
-                properties: serde_json::json!({"format":"PDF"}),
-                readonly: true,
-            });
+        let kind = file_kind(rel);
+        if matches!(kind, FileKind::Pdf | FileKind::Image) {
+            return Ok(stub_document(rel, kind));
         }
         if std::fs::metadata(&abs).map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024 {
             return Err(format!("{rel}: text exceeds the 32 MiB editor limit; open externally"));
         }
         let original = std::fs::read_to_string(&abs).map_err(|e| format!("{rel}: {e}"))?;
-        let (text, properties, title) = if kind == FileKind::Markdown {
-            let p = hal::parse(&original);
-            let title = hal::title_from_hal(&p.hal);
-            (hal::raw_parts(&original).1.to_string(), serde_json::Value::Object(p.hal), title)
-        } else {
-            (original.clone(), serde_json::json!({}), None)
-        };
-        Ok(Document {
-            path: rel.into(),
-            kind,
-            text,
-            original,
-            properties,
-            title: title.unwrap_or_else(|| {
-                Path::new(rel).file_stem().unwrap_or_default().to_string_lossy().into_owned()
-            }),
-            readonly: kind == FileKind::Html
-                || std::fs::metadata(abs).map_err(|e| e.to_string())?.permissions().readonly(),
-        })
+        let readonly = kind == FileKind::Html
+            || std::fs::metadata(&abs).map_err(|e| e.to_string())?.permissions().readonly();
+        read_document(rel, kind, original, readonly)
     }
 
     fn save(&self, document: &Document, text: &str) -> Result<Document, String> {
@@ -360,8 +567,8 @@ impl WorkspaceServices for Service {
     fn graph_preview(&self, path: &str) -> Result<String, String> {
         use std::io::Read;
         let abs = self.contained(path)?;
-        if matches!(notes::kind_of(path), notes::Kind::Pdf) {
-            return Ok("PDF reference · Open to read".into());
+        if let Some(label) = preview_stub(notes::kind_of(path)) {
+            return Ok(label.into());
         }
         let mut bytes = Vec::new();
         std::fs::File::open(abs)
@@ -428,6 +635,30 @@ impl WorkspaceServices for Service {
         }
         let _permit = self.pdf_gate.lock().map_err(|_| "PDF worker queue failed")?;
         self.runtime.block_on(crate::pdf_render::request(&abs, page, width, cancel))
+    }
+
+    fn read_image(
+        &self,
+        path: &str,
+        target_width: u32,
+    ) -> Result<lapis_desktop::services::ImageData, String> {
+        let abs = self.contained(path)?;
+        if notes::kind_of(path) != notes::Kind::Image {
+            return Err("The selected file is not an image".into());
+        }
+        crate::image_decode::decode(&abs, target_width)
+    }
+
+    fn resolve_image(&self, from_note: &str, target: &str) -> Result<Option<String>, String> {
+        let target = target.trim();
+        if target.is_empty() {
+            return Ok(None);
+        }
+        validate_image_target(target)?;
+        if let Some(rel) = self.resolve_relative_image(from_note, target)? {
+            return Ok(Some(rel));
+        }
+        self.resolve_basename_image(target)
     }
 
     fn build_index(&self) -> Result<u64, String> {

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{LapisError, Result};
-use crate::notes::{Kind, kind_of};
+use crate::notes::kind_of;
 use lapis_lattice::{Hit, SearchParams};
 
 #[derive(Debug, Clone)]
@@ -180,13 +180,7 @@ impl From<RawHit> for Hit {
             std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).unwrap_or(&path).to_string()
         });
         Hit {
-            kind: match kind_of(&path) {
-                Kind::Html => lapis_lattice::HTML.into(),
-                Kind::Yaml => lapis_lattice::YAML.into(),
-                Kind::Markdown => lapis_lattice::MARKDOWN.into(),
-                Kind::Pdf => "pdf".into(),
-                Kind::Source => "source".into(),
-            },
+            kind: kind_of(&path).kind_str().into(),
             title,
             heading: r.heading.filter(|h| !h.is_empty()),
             snippet: r.text.filter(|t| !t.is_empty()),
@@ -735,6 +729,30 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Maps raw HTTP image hits to image kind with a stem fallback title.
+    ///
+    /// # Panics
+    fn raw_hit_kind_maps_image_and_falls_back_to_stem() {
+        let hit: Hit = RawHit {
+            path: "notes/pic.png".into(),
+            title: None,
+            heading: None,
+            text: None,
+            rrf_score: Some(0.5),
+            score: None,
+            rank: None,
+            domain: None,
+            doc_type: None,
+            chunk_id: None,
+            chunk_index: None,
+            tags: vec![],
+        }
+        .into();
+        assert_eq!(hit.kind, "image");
+        assert_eq!(hit.title, "pic");
+    }
+
+    #[test]
     fn a_numeric_tag_does_not_fail_the_documents_page() {
         let page: Vec<Document> = serde_json::from_str(
             r#"[{"path":"a.md","tags":["ops",429,true,null,{"x":1}]},{"path":"b.md","tags":null},{"path":"c.md"}]"#,
@@ -784,7 +802,7 @@ mod tests {
         assert_eq!(raw.results.len(), 1);
         let r = &raw.results[0];
         assert_eq!(r.rrf_score, Some(0.05));
-        assert_eq!(kind_of(&r.path), Kind::Markdown);
+        assert_eq!(kind_of(&r.path).kind_str(), "markdown");
         assert!(raw.latency.is_none(), "older lattice: no breakdown");
     }
 

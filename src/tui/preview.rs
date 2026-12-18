@@ -12,43 +12,51 @@ use super::theme;
 /// and literal Markdown-looking text in extracted PDFs.
 pub fn for_file(path: &str, text: &str) -> Vec<Line<'static>> {
     match crate::notes::kind_of(path) {
-        crate::notes::Kind::Yaml => text
-            .split('\n')
-            .map(|line| {
-                if line.trim_start().starts_with('#') {
-                    Line::from(Span::styled(line.to_string(), theme::dim()))
-                } else if let Some(colon) = line
-                    .find(':')
-                    .filter(|i| line[*i + 1..].starts_with(char::is_whitespace) || *i + 1 == line.len())
-                {
-                    Line::from(vec![
-                        Span::styled(
-                            line[..colon + 1].to_string(),
-                            Style::default().fg(theme::current().regent),
-                        ),
-                        Span::styled(line[colon + 1..].to_string(), theme::code()),
-                    ])
-                } else {
-                    Line::from(Span::styled(line.to_string(), theme::code()))
-                }
-            })
-            .collect(),
-        crate::notes::Kind::Pdf => text
-            .split('\n')
-            .map(|line| {
-                Line::from(Span::styled(
-                    line.to_string(),
-                    if line.starts_with("Page ") {
-                        Style::default().fg(theme::current().regent).add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(theme::cream())
-                    },
-                ))
-            })
-            .collect(),
+        crate::notes::Kind::Yaml => yaml_lines(text),
+        crate::notes::Kind::Pdf => pdf_lines(text),
         crate::notes::Kind::Html => render_blocks(text, true),
+        crate::notes::Kind::Image => image_lines(text),
         _ => render(text),
     }
+}
+
+fn yaml_lines(text: &str) -> Vec<Line<'static>> {
+    text.split('\n')
+        .map(|line| {
+            if line.trim_start().starts_with('#') {
+                Line::from(Span::styled(line.to_string(), theme::dim()))
+            } else if let Some(colon) = line
+                .find(':')
+                .filter(|i| line[*i + 1..].starts_with(char::is_whitespace) || *i + 1 == line.len())
+            {
+                Line::from(vec![
+                    Span::styled(line[..colon + 1].to_string(), Style::default().fg(theme::current().regent)),
+                    Span::styled(line[colon + 1..].to_string(), theme::code()),
+                ])
+            } else {
+                Line::from(Span::styled(line.to_string(), theme::code()))
+            }
+        })
+        .collect()
+}
+
+fn pdf_lines(text: &str) -> Vec<Line<'static>> {
+    text.split('\n')
+        .map(|line| {
+            Line::from(Span::styled(
+                line.to_string(),
+                if line.starts_with("Page ") {
+                    Style::default().fg(theme::current().regent).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(theme::cream())
+                },
+            ))
+        })
+        .collect()
+}
+
+fn image_lines(text: &str) -> Vec<Line<'static>> {
+    text.lines().map(|line| Line::from(Span::styled(line.to_string(), theme::dim()))).collect()
 }
 
 #[derive(Default)]
@@ -429,5 +437,48 @@ mod reference_tests {
         assert!(lines.iter().any(|s| s == "Name | Value"));
         assert!(lines.iter().any(|s| s == "Alpha | 17"));
         assert_eq!(render("soft\nwrap")[0].to_string(), "soft wrap");
+    }
+
+    #[test]
+    /// Checks YAML keys and PDF page headers keep their preview styles.
+    ///
+    /// # Panics
+    /// Panics when preview style assertions fail.
+    fn yaml_and_pdf_preview_keep_their_roles() {
+        let yaml = for_file("a.yaml", "# note\nkey: value\nkey:\nkey:x\nplain");
+        assert_eq!(yaml.len(), 5);
+        assert_eq!(yaml.first().unwrap().spans.first().unwrap().style, theme::dim());
+        let key = yaml.get(1).unwrap();
+        assert_eq!(key.spans.len(), 2);
+        assert_eq!(key.spans.first().unwrap().content, "key:");
+        assert_eq!(key.spans.first().unwrap().style, Style::default().fg(theme::current().regent));
+        assert_eq!(key.spans.get(1).unwrap().content, " value");
+        assert_eq!(key.spans.get(1).unwrap().style, theme::code());
+        assert_eq!(yaml.get(2).unwrap().spans.len(), 2);
+        assert_eq!(yaml.get(3).unwrap().spans.len(), 1);
+        assert_eq!(yaml.get(3).unwrap().spans.first().unwrap().content, "key:x");
+        assert_eq!(yaml.get(4).unwrap().spans.first().unwrap().style, theme::code());
+        let pdf = for_file("a.pdf", "Page 1 of 2\nhello");
+        assert_eq!(pdf.len(), 2);
+        assert_eq!(pdf.first().unwrap().to_string(), "Page 1 of 2");
+        assert_eq!(pdf.get(1).unwrap().to_string(), "hello");
+        assert_eq!(
+            pdf.first().unwrap().spans.first().unwrap().style,
+            Style::default().fg(theme::current().regent).add_modifier(Modifier::BOLD)
+        );
+        assert_eq!(pdf.get(1).unwrap().spans.first().unwrap().style, Style::default().fg(theme::cream()));
+    }
+
+    #[test]
+    /// Checks image placeholder preview renders as plain text without styling.
+    ///
+    /// # Panics
+    /// Panics when preview assertions fail.
+    fn image_stub_preview_stays_plain_text() {
+        let lines = for_file("notes/diagram.png", "Image · Open to view");
+        assert_eq!(lines.len(), 1);
+        let line = lines.first().unwrap();
+        assert_eq!(line.to_string(), "Image · Open to view");
+        assert_eq!(line.spans.first().unwrap().style, theme::dim());
     }
 }
