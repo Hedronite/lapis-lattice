@@ -5,4 +5,4 @@ Rust-TOPS lives in `rust-tops.yaml` at this workspace root and in `crates/<name>
 The coverage job fails when the LCOV or the CRAP JSON is empty. It does not set a line floor. `vendor/gpui-base` is not a workspace member.
 
 ## Rust-TOPS
-Protocol 1.6.0. The shared rules, layers, and exemptions are in [RUST-TOPS.md](RUST-TOPS.md).
+Protocol 1.7.0. The shared rules, layers, and exemptions are in [RUST-TOPS.md](RUST-TOPS.md).

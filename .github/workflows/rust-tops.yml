@@ -35,6 +35,7 @@ on:
 
 permissions:
   contents: read
+  attestations: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,59 +48,6 @@ env:
   # Do NOT set RUSTFLAGS=-D warnings here.
 
 jobs:
-  fmt-clippy-deny:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - id: toolchain
-        run: echo "channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # 2026-10-16
-        with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install native Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libvulkan-dev libx11-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            libasound2-dev libssl-dev
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D clippy::all
-      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
-        with:
-          tool: cargo-deny@0.18.9
-          fallback: none
-      - run: cargo deny check
-
-  nextest:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - id: toolchain
-        run: echo "channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # 2026-10-16
-        with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install native Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libvulkan-dev libx11-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            libasound2-dev libssl-dev
-      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
-        with:
-          tool: cargo-nextest@0.9.145
-          fallback: none
-      - run: cargo nextest run --workspace --all-features --locked --profile ci
-      - run: cargo test --doc --workspace --all-features
 
   msrv:
     runs-on: ubuntu-latest
@@ -166,69 +114,21 @@ jobs:
             libasound2-dev libssl-dev
       - run: cargo check -p ${{ matrix.package }} ${{ matrix.features }} --locked
 
-  coverage-crap:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - id: toolchain
-        run: echo "channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # 2026-10-16
-        with:
-          toolchain: ${{ steps.toolchain.outputs.channel }}
-          components: llvm-tools-preview
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install native Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libvulkan-dev libx11-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            libasound2-dev libssl-dev
-      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
-        with:
-          tool: cargo-nextest@0.9.145
-          fallback: none
-      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
-        with:
-          tool: cargo-llvm-cov@0.9.1
-          fallback: none
-      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
-        with:
-          tool: cargo-crap@0.9.0
-          fallback: none
-      - run: |
-          mkdir -p target/coverage
-          cargo llvm-cov nextest --workspace --all-features --profile ci \
-            --lcov --output-path target/coverage/lcov.info
-          test -s target/coverage/lcov.info
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: lcov
-          path: target/coverage/lcov.info
-          if-no-files-found: error
-      - run: |
-          cargo crap --lcov target/coverage/lcov.info --format json --output target/crap.json
-          test -s target/crap.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: crap
-          path: target/crap.json
-          if-no-files-found: error
-
   # Runs the gate rust-tops.yaml declares: every enabled layer at tier <= 1,
   # laws included when they are on. Not a --dry-run. fetch-depth: 0 because
   # the mutation layer diffs against the base branch, which a depth-1 checkout
   # does not have. --base names that branch: actions/checkout may not create
-  # origin/HEAD, and a gate with no base fails under CI. cargo-tops builds with Rust 1.99.1 (its rust-version),
-  # which can be newer than crate.msrv; the layers run on the pinned channel.
-  # The cargo-tops version is pinned; bump it when the kit publishes.
+  # origin/HEAD, and a gate with no base fails under CI.
+  # The cargo-tops version is pinned to the release that built the gate; bump
+  # it when the kit publishes. The release binary is verified against both
+  # SHA256SUMS and its GitHub build-provenance attestation before it runs.
   # Since 0.4.0 the gate enforces the coverage floors and the CRAP threshold
   # and ratchet of rust-tops.yaml. Name a tracked gates.crap.baseline there,
   # or every function is judged as new (PROTOCOL.md §16).
   tops-gate-member:
     runs-on: ubuntu-latest
+    env:
+      CARGO_TOPS_VERSION: "0.8.2"
     strategy:
       fail-fast: false
       matrix:
@@ -245,10 +145,41 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # 2026-10-16
-        with:
-          toolchain: 1.99.1
-      - run: cargo +1.99.1 install cargo-tops --version 0.7.0 --locked
+      - name: Install cargo-tops
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          os="$(uname -s)"
+          arch="$(uname -m)"
+          case "${os}-${arch}" in
+            Linux-x86_64) target="x86_64-unknown-linux-gnu" ;;
+            Darwin-arm64) target="aarch64-apple-darwin" ;;
+            *) echo "unsupported platform: ${os}-${arch}" >&2; exit 1 ;;
+          esac
+          archive="cargo-tops-v${CARGO_TOPS_VERSION}-${target}.tar.gz"
+          base="https://github.com/Hedronite/rust-tops/releases/download/v${CARGO_TOPS_VERSION}"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "${tmp}"' EXIT
+          curl --fail --silent --show-error --location --output "${tmp}/${archive}" "${base}/${archive}"
+          curl --fail --silent --show-error --location --output "${tmp}/SHA256SUMS" "${base}/SHA256SUMS"
+          line="$(grep -E "  ${archive//./\\.}\\$" "${tmp}/SHA256SUMS")"
+          if [ -z "${line}" ]; then
+            echo "SHA256SUMS has no entry for ${archive}" >&2
+            exit 1
+          fi
+          if [ "${os}" = "Linux" ]; then
+            (cd "${tmp}" && printf '%s\n' "${line}" | sha256sum -c -)
+          else
+            (cd "${tmp}" && printf '%s\n' "${line}" | shasum -a 256 -c -)
+          fi
+          gh attestation verify "${tmp}/${archive}" \
+            --repo Hedronite/rust-tops \
+            --signer-workflow Hedronite/rust-tops/.github/workflows/release.yml
+          tar --extract --gzip --file "${tmp}/${archive}" --directory "${tmp}"
+          mkdir -p "${HOME}/.local/bin"
+          install -m 0755 "${tmp}/cargo-tops-v${CARGO_TOPS_VERSION}-${target}/cargo-tops" "${HOME}/.local/bin/cargo-tops"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
       - id: toolchain
         run: echo "channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # 2026-10-16
@@ -287,9 +218,10 @@ jobs:
       - name: gate member
         run: |
           base="origin/${{ github.base_ref || github.event.repository.default_branch }}"
+          cargo tops lock --verify --max-tier 1
           cargo tops doctor --max-tier 1 --base "$base"
-          cargo tops baseline --check --path "${{ matrix.member }}"
           cargo tops gate --max-tier 1 --base "$base" --path "${{ matrix.member }}"
+          cargo tops baseline --check --base "$base" --path "${{ matrix.member }}"
 
   tops-gate:
     runs-on: ubuntu-latest

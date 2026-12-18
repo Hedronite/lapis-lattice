@@ -9,9 +9,9 @@ This repository adopts the Rust-TOPS protocol from
 
 | Item | Value |
 | --- | --- |
-| Protocol version | `1.6.0` |
-| Spec | <https://github.com/Hedronite/rust-tops/blob/v0.7.0/PROTOCOL.md> |
-| cargo-tops | 0.7.0 (`cargo install cargo-tops --version 0.7.0 --locked`) |
+| Protocol version | `1.7.0` |
+| Spec | <https://github.com/Hedronite/rust-tops/blob/v0.8.2/PROTOCOL.md> |
+| cargo-tops | 0.8.2 (`cargo install cargo-tops --version 0.8.2 --locked`) |
 
 ## Crates and thresholds
 
@@ -44,7 +44,7 @@ Baseline: `rust-tops-baseline.json`
 
 The crap layer compares each production function with this file. Without it,
 every function is judged as new. To refresh it, run the gate, then
-`cargo tops crap-baseline`, and commit the result with the change that moved
+`cargo tops baseline`, and commit the result with the change that moved
 the scores. Refresh it to record code that got better or code that is new
 and under the threshold. Never refresh it to let a score rise.
 
