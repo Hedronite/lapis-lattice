@@ -45,9 +45,9 @@ struct Replacement {
 
 fn options() -> Options {
     Options::ENABLE_TABLES
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_WIKILINKS
+        .union(Options::ENABLE_TASKLISTS)
+        .union(Options::ENABLE_STRIKETHROUGH)
+        .union(Options::ENABLE_WIKILINKS)
 }
 
 fn is_container_start(tag: &Tag<'_>) -> bool {
@@ -122,7 +122,7 @@ fn find_image_start(events: &[(Event<'_>, Range<usize>)]) -> Option<usize> {
 }
 
 fn find_image_end(events: &[(Event<'_>, Range<usize>)], start: usize) -> Option<usize> {
-    let mut i = start + 1;
+    let mut i = start;
     while let Some((event, _)) = events.get(i) {
         if matches!(event, Event::End(TagEnd::Image)) {
             return Some(i);
@@ -187,12 +187,12 @@ fn inspect_standalone(events: &[(Event<'_>, Range<usize>)]) -> Option<ImageRef> 
         return None;
     }
     let info = image_info_at(events, start)?;
-    let inner = events.get(start + 1..end)?;
+    let inner = events.get(start..end)?;
     Some(finish_image(info, &alt_from_inner(inner)))
 }
 
 fn paragraph_end_offset(events: &[(Event<'_>, Range<usize>)], start: usize) -> Option<usize> {
-    let mut i = start + 1;
+    let mut i = start;
     while let Some((event, _)) = events.get(i) {
         if matches!(event, Event::End(TagEnd::Paragraph)) {
             return Some(i);
@@ -230,7 +230,7 @@ fn standalone_paragraph(
         width_hint: image.width_hint,
         wiki: image.wiki,
     });
-    Some(end + 1)
+    Some(end.saturating_add(1))
 }
 
 fn collect_start(
@@ -364,9 +364,10 @@ fn attr_value_start(tag: &str, lower: &str, after: usize) -> Option<usize> {
     if !trimmed.starts_with('=') {
         return None;
     }
-    let gap = rest.len().saturating_sub(trimmed.len()) + 1;
-    let value = tag.get(after + gap..)?;
-    Some(after + gap + value.len().saturating_sub(value.trim_start().len()))
+    let gap = rest.len().saturating_sub(trimmed.len()).saturating_add(1);
+    let start = after.saturating_add(gap);
+    let value = tag.get(start..)?;
+    Some(start.saturating_add(value.len().saturating_sub(value.trim_start().len())))
 }
 
 fn unquote_attr(value: &str) -> String {
@@ -400,16 +401,16 @@ fn find_img_tags(html: &str) -> Vec<(usize, usize, String)> {
     let mut tags = Vec::new();
     let mut cursor = 0usize;
     while let Some(rel) = lower.get(cursor..).and_then(|s| s.find("<img")) {
-        let start = cursor + rel;
-        let after = start + 4;
+        let start = cursor.saturating_add(rel);
+        let after = start.saturating_add(4);
         let boundary =
             lower.as_bytes().get(after).is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/');
         if !boundary {
-            cursor = start + 1;
+            cursor = start.saturating_add(1);
             continue;
         }
         let Some(close) = lower.get(after..).and_then(|s| s.find('>')) else { break };
-        let end = after + close + 1;
+        let end = after.saturating_add(close).saturating_add(1);
         let tag = html.get(start..end).unwrap_or("");
         let src = html_attr(tag, "src").unwrap_or_default();
         let alt = html_attr(tag, "alt").unwrap_or_default();
@@ -440,7 +441,7 @@ fn collect_image_alt(events: &[(Event<'_>, Range<usize>)], start: usize) -> (usi
     let mut j = start;
     while let Some((event, _)) = events.get(j) {
         if matches!(event, Event::End(TagEnd::Image)) {
-            return (j + 1, alt);
+            return (j.saturating_add(1), alt);
         }
         if let Event::Text(text) | Event::Code(text) = event {
             alt.push_str(text);
@@ -461,7 +462,7 @@ fn collect_image_replacement(
     out: &mut Vec<Replacement>,
 ) -> usize {
     let info = image_ref(tag);
-    let (next, alt) = collect_image_alt(events, i + 1);
+    let (next, alt) = collect_image_alt(events, i);
     let end_range = events.get(next.saturating_sub(1)).map(|(_, r)| r).unwrap_or(range);
     let full = range.start.min(end_range.start)..range.end.max(end_range.end);
     if !range_in_standalone(&full, standalone)
@@ -522,7 +523,6 @@ fn render_markdown_range(source: &str, range: Range<usize>, replacements: &[Repl
     out.push_str(source.get(cursor..range.end).unwrap_or(""));
     out
 }
-
 /// Splits note source into Markdown chunks and standalone local image blocks,
 /// neutralizing every image and raw HTML `<img>` before it reaches GPUI.
 pub(crate) fn reading_parts(source: &str) -> Vec<ReadingPart> {
@@ -552,11 +552,9 @@ pub(crate) fn reading_parts(source: &str) -> Vec<ReadingPart> {
     }
     parts
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn joined(parts: &[ReadingPart]) -> String {
         parts
             .iter()
@@ -567,7 +565,6 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n")
     }
-
     /// Checks remote Markdown images become offline placeholder text.
     ///
     /// # Panics
@@ -590,7 +587,6 @@ mod tests {
             assert!(text.contains("[Remote image blocked (offline):"), "{text}");
         }
     }
-
     /// Checks raw HTML `img` tags are neutralized regardless of case.
     ///
     /// # Panics
@@ -608,7 +604,6 @@ mod tests {
             assert!(text.contains("[Remote image blocked (offline):"), "{text}");
         }
     }
-
     /// Checks local raw HTML images use alt or source labels and leave no tag.
     ///
     /// # Panics
@@ -622,7 +617,6 @@ mod tests {
         let parts = reading_parts("Hi <img src=\"local.png\">");
         assert!(joined(&parts).contains("local.png"));
     }
-
     /// Checks reference-style Markdown images are neutralized at their span.
     ///
     /// # Panics
@@ -635,7 +629,6 @@ mod tests {
         assert!(!text.contains("![alt][ref]"), "{text}");
         assert!(text.contains("[Remote image blocked (offline): tracker.invalid]"), "{text}");
     }
-
     /// Checks code fences and inline code keep image-like text byte-for-byte.
     ///
     /// # Panics
@@ -646,7 +639,6 @@ mod tests {
         let parts = reading_parts(source);
         assert_eq!(parts, vec![ReadingPart::Markdown(source.to_string())]);
     }
-
     /// Checks inline local images rewrite in place inside lists, quotes and tables.
     ///
     /// # Panics
@@ -663,7 +655,6 @@ mod tests {
         assert!(text.contains("> Quote [pic.png](<lapis-image:pic.png>)"), "{text}");
         assert!(text.contains("| [x](<lapis-image:a.svg>) | cell |"), "{text}");
     }
-
     /// Checks standalone local image paragraphs become image blocks with clamped width hints.
     ///
     /// # Panics
@@ -695,7 +686,6 @@ mod tests {
         assert!(text.contains("Intro") && text.contains("Tail"), "{text}");
         assert!(!text.contains("!["), "{text}");
     }
-
     /// Checks a standalone remote image remains a Markdown offline placeholder.
     ///
     /// # Panics
@@ -708,7 +698,6 @@ mod tests {
             assert!(text.contains("[Remote image blocked (offline): tracker.invalid]"), "{text}");
         }
     }
-
     /// Checks width hint clamping and non-numeric wiki aliases becoming alt text.
     ///
     /// # Panics
@@ -734,7 +723,6 @@ mod tests {
             }]
         );
     }
-
     /// Checks helper edge cases for schemes, hosts, attributes and extensions.
     ///
     /// # Panics
@@ -759,6 +747,8 @@ mod tests {
         assert!(html_attr("<img alt>", "alt").is_none());
         assert_eq!(html_attr("<img ALT='Single'>", "alt").as_deref(), Some("Single"));
         assert_eq!(html_attr("<img src=unquoted>", "src").as_deref(), Some("unquoted"));
+        assert_eq!(html_attr("<img src = \"Spaced\">", "src").as_deref(), Some("Spaced"));
+        assert_eq!(html_attr("<img alt = 'A'>", "alt").as_deref(), Some("A"));
         assert_eq!(
             reading_parts("![sketch\n`code`](rel/pic.png)"),
             vec![ReadingPart::ImageBlock {
@@ -770,5 +760,217 @@ mod tests {
         );
         assert!(has_image_extension("a/b.JPEG?x=1"));
         assert!(!has_image_extension("a/b.txt"));
+    }
+    fn parse_events(source: &str) -> Vec<(Event<'_>, Range<usize>)> {
+        Parser::new_ext(source, options()).into_offset_iter().collect()
+    }
+    /// Checks parser options enable tables, task lists, strikethrough and wikilinks.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn options_enable_tables_tasks_strikethrough_and_wikilinks() {
+        let opts = options();
+        for flag in [
+            Options::ENABLE_TABLES,
+            Options::ENABLE_TASKLISTS,
+            Options::ENABLE_STRIKETHROUGH,
+            Options::ENABLE_WIKILINKS,
+        ] {
+            assert!(opts.contains(flag), "missing option {flag:?}");
+        }
+        assert!(!opts.contains(Options::ENABLE_FOOTNOTES));
+    }
+    /// Checks container classifiers accept starts/ends and reject paragraph edges.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn container_helpers_classify_lists_quotes_and_tables() {
+        let source = "- item\n\n> quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+        let events = parse_events(source);
+        let mut saw_start = false;
+        let mut saw_end = false;
+        for (event, _) in &events {
+            if let Event::Start(tag) = event
+                && is_container_start(tag)
+            {
+                saw_start = true;
+            }
+            if let Event::End(end) = event
+                && is_container_end(end)
+            {
+                saw_end = true;
+            }
+        }
+        assert!(saw_start, "expected a container start");
+        assert!(saw_end, "expected a container end");
+        assert!(!is_container_start(&Tag::Paragraph));
+        assert!(!is_container_end(&TagEnd::Paragraph));
+    }
+    /// Checks image width alias hints require both wiki syntax and an alias.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn wiki_width_requires_wiki_image_and_alias() {
+        assert_eq!(wiki_width(true, true, "320"), Some(320));
+        assert_eq!(wiki_width(true, true, "9999"), Some(WIDTH_MAX));
+        assert_eq!(wiki_width(true, false, "320"), None);
+        assert_eq!(wiki_width(false, true, "320"), None);
+        assert_eq!(wiki_width(false, false, "320"), None);
+    }
+    /// Checks event classifiers distinguish blank text, paragraph edges and content.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn event_classifiers_and_edges_only_reject_content() {
+        let space = Event::Text("   ".into());
+        let content = Event::Text("x".into());
+        let code = Event::Code("x".into());
+        assert!(is_empty_text(&space));
+        assert!(!is_empty_text(&content));
+        assert!(!is_empty_text(&code));
+        assert!(is_paragraph_edge(&Event::Start(Tag::Paragraph)));
+        assert!(is_paragraph_edge(&Event::End(TagEnd::Paragraph)));
+        assert!(!is_paragraph_edge(&content));
+        let edge = (Event::Start(Tag::Paragraph), 0..0);
+        let end_edge = (Event::End(TagEnd::Paragraph), 0..0);
+        let blank = (Event::Text(" ".into()), 0..1);
+        let textual = (Event::Text("x".into()), 0..1);
+        assert!(only_paragraph_edges(&[edge.clone(), blank, end_edge.clone()]));
+        assert!(!only_paragraph_edges(&[edge, textual, end_edge]));
+        let events = parse_events("![alt](pic.png)");
+        assert_eq!(find_image_start(&[]), None);
+        assert_eq!(find_image_start(&parse_events("plain")), None);
+        let start = find_image_start(&events);
+        assert!(start.is_some(), "expected image start");
+        if let Some(start) = start {
+            let end = find_image_end(&events, start);
+            assert!(end.is_some(), "expected image end");
+            if let Some(end) = end {
+                assert!(edges_only(&events, start, end));
+                let mut broken = events.clone();
+                broken.insert(0, (Event::Text("x".into()), 0..1));
+                assert!(!edges_only(&broken, start + 1, end + 1));
+            }
+        }
+    }
+    /// Checks standalone paragraph extraction advances past the paragraph end event.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn standalone_paragraph_reports_next_event_after_paragraph_end() {
+        let events = parse_events("![[pic.png]]");
+        let start = events.iter().position(|(event, _)| matches!(event, Event::Start(Tag::Paragraph)));
+        assert!(start.is_some(), "expected paragraph start");
+        if let Some(start) = start {
+            let end = paragraph_end_offset(&events, start);
+            assert!(end.is_some(), "expected paragraph end");
+            if let Some(end) = end {
+                let mut out = Vec::new();
+                let open = events.get(start).map_or(0..0, |(_, range)| range.clone());
+                let next = standalone_paragraph(&events, start, &open, &mut out);
+                assert_eq!(next, Some(end + 1));
+                assert_eq!(out.len(), 1);
+            }
+        }
+    }
+    /// Checks alt collection returns the event index immediately after the image end.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn collect_image_alt_reports_index_after_end_and_alt_text() {
+        let events = parse_events("![alt](pic.png)");
+        let start = find_image_start(&events);
+        assert!(start.is_some(), "expected image start");
+        if let Some(start) = start {
+            let end = find_image_end(&events, start);
+            assert!(end.is_some(), "expected image end");
+            if let Some(end) = end {
+                let (next, alt) = collect_image_alt(&events, start);
+                assert_eq!(next, end + 1);
+                assert_eq!(alt, "alt");
+            }
+        }
+    }
+    /// Checks standalone range containment rejects ranges extending before or after.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn range_in_standalone_requires_both_bounds_inside_block() {
+        let block = Standalone {
+            range: 10..20,
+            target: "a.png".into(),
+            alt: "a".into(),
+            width_hint: None,
+            wiki: false,
+        };
+        assert!(range_in_standalone(&(10..20), std::slice::from_ref(&block)));
+        assert!(!range_in_standalone(&(9..15), std::slice::from_ref(&block)));
+        assert!(!range_in_standalone(&(15..21), std::slice::from_ref(&block)));
+        assert!(!range_in_standalone(&(8..21), std::slice::from_ref(&block)));
+    }
+    /// Checks markdown range rendering skips replacements crossing either boundary.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn render_markdown_range_ignores_replacements_outside_range() {
+        let source = "0123456789";
+        let end_over = [Replacement { range: 2..4, text: "X".into() }];
+        assert_eq!(render_markdown_range(source, 0..3, &end_over), "012");
+        assert_eq!(render_markdown_range(source, 0..5, &end_over), "01X4");
+        let start_before = [Replacement { range: 0..3, text: "X".into() }];
+        assert_eq!(render_markdown_range(source, 1..5, &start_before), "1234");
+    }
+    /// Checks img tag scanning handles exact boundaries, slash tags and non-tags.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn find_img_tags_handles_tag_boundaries_and_exact_ranges() {
+        let first = "<img src=\"one\">";
+        let html = format!("{first}<img src=\"two\"/>");
+        let tags = find_img_tags(&html);
+        assert_eq!(tags.len(), 2, "{tags:?}");
+        if let [a, b] = tags.as_slice() {
+            assert_eq!(a.0, 0);
+            assert_eq!(a.1, first.len());
+            assert_eq!(a.2, "[Remote image blocked (offline): one]");
+            assert_eq!(b.0, first.len());
+            assert_eq!(b.1, html.len());
+            assert_eq!(b.2, "[Remote image blocked (offline): two]");
+        }
+        assert_eq!(find_img_tags("<img>").len(), 1);
+        assert_eq!(find_img_tags("<img/>").len(), 1);
+        assert_eq!(find_img_tags("<img/src=x>").len(), 1);
+        assert!(find_img_tags("<imgx src=\"x\">").is_empty());
+    }
+    /// Checks top-level inline images stay inline while container images never extract.
+    ///
+    /// # Panics
+    /// Panics when an assertion fails.
+    #[test]
+    fn inline_paragraphs_and_container_images_stay_markdown() {
+        let inline = reading_parts("Intro ![alt](pic.png) tail\n");
+        assert!(matches!(inline.as_slice(), [ReadingPart::Markdown(_)]), "{inline:?}");
+        assert!(joined(&inline).contains("Intro [alt](<lapis-image:pic.png>) tail"), "{inline:?}");
+        let quoted = reading_parts("> before\n>\n> ![[inside.png]]\n\n![[outside.png]]\n");
+        let blocks: Vec<_> = quoted
+            .iter()
+            .filter_map(|part| match part {
+                ReadingPart::ImageBlock { target, alt, width_hint, wiki } => {
+                    Some((target.as_str(), alt.as_str(), *width_hint, *wiki))
+                }
+                ReadingPart::Markdown(_) => None,
+            })
+            .collect();
+        assert_eq!(blocks, vec![("outside.png", "outside.png", None, true)]);
+        assert!(joined(&quoted).contains("[inside.png](<lapis-image:inside.png>)"), "{quoted:?}");
     }
 }

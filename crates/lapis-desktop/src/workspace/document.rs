@@ -135,3 +135,27 @@ impl Workspace {
         tab.editor.update(cx, |s, cx| s.set_cursor_blink(view != View::Live, cx));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// # Panics
+    #[test]
+    fn document_view_helpers_cover_every_kind_and_restored_view() {
+        assert_eq!(initial_view(FileKind::Markdown), View::Live);
+        assert_eq!(initial_view(FileKind::Html), View::Reading);
+        assert_eq!(initial_view(FileKind::Pdf), View::Reading);
+        assert_eq!(initial_view(FileKind::Image), View::Reading);
+        assert_eq!(initial_view(FileKind::Yaml), View::Source);
+        assert_eq!(initial_view(FileKind::Source), View::Source);
+        for kind in [FileKind::Pdf, FileKind::Html, FileKind::Image] {
+            assert_eq!(restored_view(kind, View::Source), View::Reading);
+        }
+        for saved in [View::Live, View::Source, View::Reading, View::Split] {
+            assert_eq!(restored_view(FileKind::Markdown, saved), saved);
+        }
+        assert_eq!(restored_view(FileKind::Source, View::Live), View::Source);
+        assert_eq!(restored_view(FileKind::Source, View::Split), View::Split);
+    }
+}

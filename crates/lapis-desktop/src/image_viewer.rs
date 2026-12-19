@@ -21,10 +21,12 @@ const DEFAULT_VIEWPORT: (f32, f32) = (800., 600.);
 const LINE_STEP: f32 = 64.;
 const CHECKER_SIZE: f32 = 16.;
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "viewer state combines independent visibility, fit, backdrop and truncation flags"
-)]
+#[derive(Clone, Copy)]
+enum Backdrop {
+    Plain,
+    Checker,
+}
+
 pub(crate) struct ImageViewer {
     services: Arc<dyn WorkspaceServices>,
     path: String,
@@ -42,7 +44,7 @@ pub(crate) struct ImageViewer {
     error: Option<String>,
     fit: bool,
     zoom: f32,
-    checkerboard: bool,
+    backdrop: Backdrop,
     viewport: (f32, f32),
     scale: f32,
     requested_width: u32,
@@ -82,7 +84,7 @@ impl ImageViewer {
             error: None,
             fit: true,
             zoom: 1.,
-            checkerboard: false,
+            backdrop: Backdrop::Plain,
             viewport: DEFAULT_VIEWPORT,
             scale: window.scale_factor(),
             requested_width: 0,
@@ -115,9 +117,33 @@ impl ImageViewer {
         self.fit
     }
 
+    fn checker_enabled(&self) -> bool {
+        matches!(self.backdrop, Backdrop::Checker)
+    }
+
     #[cfg(test)]
     pub(crate) fn checkerboard_enabled(&self) -> bool {
-        self.checkerboard
+        self.checker_enabled()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    #[cfg(test)]
+    pub(crate) fn svg_width(&self) -> f32 {
+        self.svg_width
+    }
+
+    #[cfg(test)]
+    pub(crate) fn viewport(&self) -> (f32, f32) {
+        self.viewport
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scale_factor(&self) -> f32 {
+        self.scale
     }
 
     #[cfg(test)]
@@ -246,9 +272,7 @@ impl ImageViewer {
             return;
         }
         let desired = geometry::svg_raster_width(self.display_width(), self.scale);
-        if self.requested_width.abs_diff(desired) > geometry::SVG_RELOAD_DELTA
-            && self.inflight_width != Some(desired)
-        {
+        if geometry::should_reload_svg(self.requested_width, desired, self.inflight_width) {
             self.start_load(desired, window, cx);
         }
     }
@@ -350,7 +374,10 @@ impl ImageViewer {
     }
 
     fn toggle_checkerboard(&mut self, cx: &mut Context<'_, Self>) {
-        self.checkerboard = !self.checkerboard;
+        self.backdrop = match self.backdrop {
+            Backdrop::Plain => Backdrop::Checker,
+            Backdrop::Checker => Backdrop::Plain,
+        };
         cx.notify();
     }
 
@@ -535,7 +562,7 @@ impl ImageViewer {
     }
 
     fn view_controls(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> gpui_kit::AnyElement {
-        let backdrop_icon = if self.checkerboard { IconName::Eye } else { IconName::EyeOff };
+        let backdrop_icon = if self.checker_enabled() { IconName::Eye } else { IconName::EyeOff };
         div()
             .flex()
             .items_center()
@@ -578,7 +605,7 @@ impl ImageViewer {
     }
 
     fn body(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> gpui_kit::AnyElement {
-        let backdrop = if self.checkerboard {
+        let backdrop = if self.checker_enabled() {
             gpui_kit::checkerboard(theme.inset, CHECKER_SIZE)
         } else {
             gpui_kit::solid_background(theme.inset)
@@ -631,11 +658,8 @@ impl ImageViewer {
     }
 
     fn image_element(&self, image: &Arc<RenderImage>) -> impl IntoElement + use<> {
-        let width = self.display_width().max(1.);
-        let aspect = self.shape.map_or(1.0, |(w, h)| if w == 0 { 1.0 } else { h as f32 / w as f32 });
-        let height = (width * aspect).max(1.);
-        let content_w = (width + 48.).max(self.viewport.0);
-        let content_h = (height + 48.).max(self.viewport.1);
+        let (width, height, content_w, content_h) =
+            geometry::image_layout(self.display_width(), self.shape, self.viewport);
         div().flex().items_center().justify_center().w(px(content_w)).h(px(content_h)).child(
             img(Arc::clone(image)).id(("image-viewer-canvas", self.generation)).w(px(width)).h(px(height)),
         )
@@ -669,9 +693,7 @@ impl Render for ImageViewer {
                                     f32::from(bounds.size.height),
                                     window.scale_factor(),
                                 );
-                                if this.format == Some(ImageFormat::Svg)
-                                    && (this.zoom_scale() - old_scale).abs() > 0.001
-                                {
+                                if geometry::svg_zoom_changed(this.format, old_scale, this.zoom_scale()) {
                                     cx.notify();
                                 }
                             });
@@ -682,5 +704,46 @@ impl Render for ImageViewer {
                     .inset_0(),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// # Panics
+    #[test]
+    fn image_viewer_source_guards_enforce_icons_stable_id_and_no_fs_leaks() {
+        let viewer = include_str!("image_viewer.rs");
+        let inline = include_str!("image_viewer/inline.rs");
+        assert!(viewer.contains(".id((\"image-viewer-canvas\", self.generation))"), "stable GIF id");
+        assert!(viewer.contains("checkerboard"), "checkerboard backdrop");
+        assert!(!viewer.contains(concat!("gpui_kit::", "rgb(")), "no literal colours");
+        let forbidden = ["Image", "FileImage", "ZoomIn", "ZoomOut"];
+        for name in forbidden {
+            assert!(!viewer.contains(&format!(concat!("IconName", "::{}"), name)), "forbidden icon {name}");
+            assert!(!inline.contains(&format!(concat!("IconName", "::{}"), name)), "forbidden icon {name}");
+        }
+        let allowed = [
+            "File",
+            "FileText",
+            "Eye",
+            "EyeOff",
+            "Plus",
+            "Minus",
+            "RotateCw",
+            "Maximize",
+            "Minimize",
+            "ExternalLink",
+        ];
+        for source in [viewer, inline] {
+            for line in source.lines() {
+                if let Some(start) = line.find(concat!("IconName", "::")) {
+                    let rest = &line[start + concat!("IconName", "::").len()..];
+                    let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                    assert!(allowed.contains(&name.as_str()), "non-default icon {name}");
+                }
+            }
+        }
+        let render = include_str!("workspace/render.rs");
+        assert!(!render.contains("std::fs") && !render.contains("File::open"));
     }
 }

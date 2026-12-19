@@ -127,6 +127,18 @@ impl InlineImageCard {
     pub(crate) fn error_text(&self) -> Option<&str> {
         self.error.as_deref()
     }
+
+    /// Current load epoch, for verifying stale results are ignored.
+    #[cfg(test)]
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Current image generation, changed on every successful install.
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
 }
 
 impl Render for InlineImageCard {

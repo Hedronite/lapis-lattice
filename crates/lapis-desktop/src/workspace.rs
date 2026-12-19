@@ -7,14 +7,8 @@ mod context;
 mod document;
 mod graph;
 mod history;
-#[cfg(all(test, feature = "gui-tests"))]
+#[cfg(test)]
 #[path = "workspace/tests/image.rs"]
-#[expect(
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::missing_panics_doc,
-    reason = "test fixtures use clippy::expect_used deliberately, end-to-end scenarios keep their clippy::too_many_lines steps together, and #[gpui_kit::test] wrappers intentionally panic through clippy::missing_panics_doc test assertions"
-)]
 mod image_tests;
 mod links;
 mod menu;

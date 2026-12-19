@@ -8,6 +8,17 @@ use gpui_kit::{
     TestSupportExt, div, px,
 };
 use gpui_omarchy::ActiveTheme;
+
+/// Whether the Save button should take its enabled accent style.
+pub(super) fn save_button_enabled(dirty: bool, readonly: bool) -> bool {
+    dirty && !readonly
+}
+
+/// Whether Reading view should show the Markdown properties card.
+pub(super) fn shows_reading_card(kind: FileKind) -> bool {
+    kind == FileKind::Markdown
+}
+
 impl Workspace {
     pub(super) fn document_view(
         &mut self,
@@ -98,7 +109,7 @@ impl Workspace {
                 } else {
                     "Saved"
                 });
-            save = if dirty && !readonly {
+            save = if save_button_enabled(dirty, readonly) {
                 save.bg(theme.accent).text_color(theme.on_accent).hover(|s| s.bg(theme.accent.opacity(0.85)))
             } else {
                 save.text_color(theme.secondary).hover(|s| s.bg(theme.hover_fill()))
@@ -175,7 +186,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> gpui_kit::AnyElement {
-        let is_markdown = self.tabs.get(index).is_some_and(|t| t.document.kind == FileKind::Markdown);
+        let is_markdown = self.tabs.get(index).is_some_and(|t| shows_reading_card(t.document.kind));
         let card = is_markdown.then(|| self.reading_card(index, cx)).flatten();
         let reader = self.reading_body(index, source, window, cx);
         let Some(tab) = self.tabs.get(index) else { return div().into_any_element() };
@@ -289,5 +300,22 @@ impl Workspace {
             }))
             .test_support()
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// # Panics
+    #[test]
+    fn pane_helpers_gate_save_style_and_reading_card() {
+        assert!(save_button_enabled(true, false));
+        assert!(!save_button_enabled(false, false));
+        assert!(!save_button_enabled(true, true));
+        assert!(!save_button_enabled(false, true));
+        assert!(shows_reading_card(FileKind::Markdown));
+        assert!(!shows_reading_card(FileKind::Html));
+        assert!(!shows_reading_card(FileKind::Source));
     }
 }
