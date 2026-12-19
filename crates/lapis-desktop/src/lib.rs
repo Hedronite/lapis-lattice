@@ -23,6 +23,8 @@ pub mod graph_memory;
 pub mod graph_style;
 pub mod html;
 pub use code_graph::{CodeGraphOverlay, PHANTOM_NOT_FOUND};
+#[cfg(feature = "gpui")]
+mod image_viewer;
 pub mod live;
 mod motion;
 pub mod panes;

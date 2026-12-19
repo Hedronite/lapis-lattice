@@ -7,6 +7,9 @@ mod context;
 mod document;
 mod graph;
 mod history;
+#[cfg(test)]
+#[path = "workspace/tests/image.rs"]
+mod image_tests;
 mod links;
 mod menu;
 mod palette;
@@ -48,6 +51,8 @@ struct Tab {
     editor: Entity<TextareaState>,
     live: Entity<crate::live::LiveEditor>,
     pdf: Option<Entity<crate::pdf_reader::PdfReader>>,
+    image: Option<Entity<crate::image_viewer::ImageViewer>>,
+    inline_images: std::collections::BTreeMap<String, Entity<crate::image_viewer::InlineImageCard>>,
     _events: Subscription,
     _follow: Subscription,
     view: View,
@@ -112,7 +117,7 @@ struct Workspace {
 }
 
 impl Workspace {
-    fn new(services: Arc<dyn WorkspaceServices>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(services: Arc<dyn WorkspaceServices>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let workspace = Workspace {
             services,
             layout: cx.new(|_| gpui_kit::base::ResizableState::default()),
@@ -163,10 +168,10 @@ impl Workspace {
         workspace
     }
     /// The window's workspace: session, files and the external-change watch.
-    pub(crate) fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn start(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.start_change_watch(window, cx);
     }
-    fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_active(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.graph_visible {
             if let Some(graph) = &self.graph {
                 graph.update(cx, |g, cx| g.focus(window, cx));
@@ -186,11 +191,18 @@ impl Workspace {
         }
         self.refresh_context(false, window, cx);
         self.update_pane_visibility(window, cx);
+        self.sync_image_visibility(window, cx);
         if let Some(prompt) = &self.command {
             prompt.input.update(cx, |s, cx| s.focus(window, cx));
             return;
         }
-        if let Some(pdf) = self.tabs.get(self.active).and_then(|t| t.pdf.as_ref()) {
+        self.focus_active_reader(window, cx);
+    }
+
+    fn focus_active_reader(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Some(image) = self.tabs.get(self.active).and_then(|t| t.image.as_ref()) {
+            image.update(cx, |s, cx| s.focus(window, cx));
+        } else if let Some(pdf) = self.tabs.get(self.active).and_then(|t| t.pdf.as_ref()) {
             pdf.update(cx, |s, cx| s.focus(window, cx));
         } else if let Some(tab) = self.tabs.get(self.active).filter(|t| t.view != View::Reading) {
             tab.editor.update(cx, |s, cx| s.focus(window, cx));
@@ -198,11 +210,19 @@ impl Workspace {
             self.focus.focus(window, cx);
         }
     }
+
+    fn sync_image_visibility(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        for tab in &self.tabs {
+            let Some(image) = &tab.image else { continue };
+            let visible = !self.graph_visible && self.panes.contains(&tab.document.path);
+            image.update(cx, |viewer, cx| viewer.set_visible(visible, window, cx));
+        }
+    }
     fn dirty(tab: &Tab, cx: &App) -> bool {
         tab.editor.read(cx).value().as_ref() != tab.document.text
     }
 
-    fn navigate(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn navigate(&mut self, forward: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
         if let Some((index, visit)) = self.history.target(forward) {
             match visit {
                 history::Visit::Note(path) => self.open_visit(path, Some(index), window, cx),
@@ -210,7 +230,13 @@ impl Workspace {
             }
         }
     }
-    fn activate(&mut self, index: usize, travel: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+    fn activate(
+        &mut self,
+        index: usize,
+        travel: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.hide_graph(cx);
         self.active = index;
         self.panes.assign(self.tabs[index].document.path.clone());
@@ -223,7 +249,7 @@ impl Workspace {
         self.focus_active(window, cx);
         cx.notify();
     }
-    fn open_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_file(&mut self, path: String, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.open_visit(path, None, window, cx);
     }
     fn open_visit(
@@ -231,7 +257,7 @@ impl Workspace {
         path: String,
         travel: Option<usize>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.open_epoch += 1;
         let epoch = self.open_epoch;
@@ -281,11 +307,11 @@ impl Workspace {
         cx.notify();
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.save_to(false, window, cx);
     }
 
-    fn save_to(&mut self, copy: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_to(&mut self, copy: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         if tab.saving {
             return;
@@ -356,7 +382,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn reindex(&self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn reindex(&self, path: String, window: &mut Window, cx: &mut Context<'_, Self>) {
         let service = self.services.clone();
         let rel = path.clone();
         let task = cx.background_executor().spawn(async move { service.reindex(&rel) });
@@ -379,7 +405,7 @@ impl Workspace {
         .detach();
     }
 
-    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+    fn may_close(&mut self, cx: &mut Context<'_, Self>) -> bool {
         if self.tabs.iter().any(|t| Self::dirty(t, cx) || t.saving) {
             self.status =
                 "Unsaved changes retained. Save each changed tab, or discard it with Shift+Ctrl+W.".into();
@@ -391,7 +417,7 @@ impl Workspace {
         }
     }
 
-    fn close_tab(&mut self, discard: bool, cx: &mut Context<Self>) {
+    fn close_tab(&mut self, discard: bool, cx: &mut Context<'_, Self>) {
         self.command = None;
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.vim.prompt = None;
@@ -423,7 +449,11 @@ impl Workspace {
         cx.notify();
     }
 
-    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Handles workspace keyboard shortcuts and Vim edits for the active tab.
+    ///
+    /// # Panics
+    /// Panics if an internal prompt or palette state is missing while its key path is handled.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         if (modifiers.platform || modifiers.control)
