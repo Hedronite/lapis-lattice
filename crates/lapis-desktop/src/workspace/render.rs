@@ -1,5 +1,6 @@
 use super::chrome::{hex_chain, hex_mark, icon_button, kbd, rule, text_button};
 use super::*;
+use gpui_kit::TestSupportExt;
 use gpui_kit::base::{h_resizable, resizable_panel};
 use gpui_kit::{
     FontWeight, InteractiveElement, IntoElement, ParentElement, Render, Role, StatefulInteractiveElement,
@@ -464,7 +465,7 @@ impl Workspace {
                     .child(format!("{words} {}", if words == 1 { "word" } else { "words" })),
             );
         }
-        bar
+        bar.test_support()
     }
 }
 

@@ -1,11 +1,55 @@
 //! One editor entity per file, shared by tabs, panes and history.
 use super::*;
+
+pub(crate) fn initial_view(kind: FileKind) -> View {
+    match kind {
+        FileKind::Markdown => View::Live,
+        FileKind::Html | FileKind::Pdf | FileKind::Image => View::Reading,
+        _ => View::Source,
+    }
+}
+
+pub(crate) fn restored_view(kind: FileKind, saved: View) -> View {
+    match kind {
+        FileKind::Pdf | FileKind::Html | FileKind::Image => View::Reading,
+        FileKind::Markdown => saved,
+        _ if saved == View::Live => View::Source,
+        _ => saved,
+    }
+}
+
+fn make_pdf(
+    document: &Document,
+    services: &Arc<dyn WorkspaceServices>,
+    window: &mut Window,
+    cx: &mut Context<'_, Workspace>,
+) -> Option<Entity<crate::pdf_reader::PdfReader>> {
+    (document.kind == FileKind::Pdf).then(|| {
+        cx.new(|cx| {
+            crate::pdf_reader::PdfReader::new(document.path.clone(), Arc::clone(services), window, cx)
+        })
+    })
+}
+
+fn make_image_viewer(
+    document: &Document,
+    services: &Arc<dyn WorkspaceServices>,
+    window: &mut Window,
+    cx: &mut Context<'_, Workspace>,
+) -> Option<Entity<crate::image_viewer::ImageViewer>> {
+    (document.kind == FileKind::Image).then(|| {
+        cx.new(|cx| {
+            crate::image_viewer::ImageViewer::new(document.path.clone(), Arc::clone(services), window, cx)
+        })
+    })
+}
+
 impl Workspace {
     pub(super) fn install_document(
         &mut self,
         document: Document,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> usize {
         if let Some(index) = self.tabs.iter().position(|t| t.document.path == document.path) {
             return index;
@@ -22,26 +66,12 @@ impl Workspace {
                 cx.notify();
             }
         });
-        let mut view = match document.kind {
-            FileKind::Markdown => View::Live,
-            FileKind::Html | FileKind::Pdf => View::Reading,
-            _ => View::Source,
-        };
-        let pdf = if document.kind == FileKind::Pdf {
-            Some(cx.new(|cx| {
-                crate::pdf_reader::PdfReader::new(document.path.clone(), self.services.clone(), window, cx)
-            }))
-        } else {
-            None
-        };
+        let mut view = initial_view(document.kind);
+        let pdf = make_pdf(&document, &self.services, window, cx);
+        let image_viewer = make_image_viewer(&document, &self.services, window, cx);
         let reading_scroll = gpui_kit::ScrollHandle::new();
         if let Some(saved) = &restored {
-            view = match document.kind {
-                FileKind::Pdf | FileKind::Html => View::Reading,
-                FileKind::Markdown => saved.view,
-                _ if saved.view == View::Live => View::Source,
-                _ => saved.view,
-            };
+            view = restored_view(document.kind, saved.view);
             editor.update(cx, |s, cx| {
                 s.set_selected_range(saved.selection[0]..saved.selection[1], cx);
                 s.set_scroll_offset(
@@ -82,6 +112,8 @@ impl Workspace {
             editor,
             live,
             pdf,
+            image: image_viewer,
+            inline_images: Default::default(),
             _events: events,
             _follow: follow,
             split_width: restored.and_then(|t| t.split_width),
@@ -97,7 +129,7 @@ impl Workspace {
 
     /// Switch a tab's view. Only Live hides the shared source widget behind its own
     /// steady caret, so only Live keeps the widget blink off; visible source blinks.
-    pub(super) fn set_view(&mut self, index: usize, view: View, cx: &mut Context<Self>) {
+    pub(super) fn set_view(&mut self, index: usize, view: View, cx: &mut Context<'_, Self>) {
         let tab = &mut self.tabs[index];
         tab.view = view;
         tab.editor.update(cx, |s, cx| s.set_cursor_blink(view != View::Live, cx));
