@@ -507,8 +507,9 @@ pub struct DesktopArgs {
     pub path: Option<String>,
 
     /// Report whether the GPUI shell is available and where `phantom-fractal`
-    /// was found (`$LAPIS_PHANTOM_BINARY` when set, else `PATH`), run
-    /// `phantom-fractal --json version` once when it was, then exit.
+    /// was found: `$LAPIS_PHANTOM_BINARY`, then `[phantom] binary`, then `PATH`,
+    /// then the macOS `.app`-only `$HOME/.local/bin` / `/opt/homebrew/bin` fallback;
+    /// run `phantom-fractal --json version` once when found, then exit.
     #[arg(long)]
     pub check: bool,
 }

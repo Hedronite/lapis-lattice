@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lapis
+Comment=Local-first notes, code graph, and media workspace
+Exec=lapis desktop
+Icon=lapis
+Terminal=false
+Categories=Office;Utility;Development;
+StartupWMClass=lapis
+Keywords=notes;markdown;vault;graph;media;
