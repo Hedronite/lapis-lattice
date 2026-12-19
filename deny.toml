@@ -3,14 +3,6 @@
 [advisories]
 yanked = "deny"
 unmaintained = "none"
-# The sealed G0 baseline lock pins serde 1.0.229, which was yanked upstream
-# after the baseline froze. G1a may not change crate versions in Cargo.lock,
-# so allow only these exact pinned release crates until the next lock refresh.
-ignore = [
-  { crate = "serde", version = "=1.0.229", reason = "pinned in the sealed G0 baseline lock; yanked upstream after freeze; refresh on next release" },
-  { crate = "serde_core", version = "=1.0.229", reason = "pinned in the sealed G0 baseline lock; yanked upstream after freeze; refresh on next release" },
-  { crate = "serde_derive", version = "=1.0.229", reason = "pinned in the sealed G0 baseline lock; yanked upstream after freeze; refresh on next release" },
-]
 # RUSTSEC-2026-0192 ttf-parser via lopdf/pdf-extract has no upgrade. Unmaintained checks are off; vulnerabilities still fail.
 
 [licenses]
