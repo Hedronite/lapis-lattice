@@ -1,7 +1,7 @@
 # Release assets (A1).
 #
 # CLI assets ship with the desktop feature OFF, which is what `curl | bash`
-# installs. Desktop is a second, optional asset and Linux-only (D-V02-DESKTOP).
+# installs. Desktop is a second, optional asset (macOS arm64 Lapis.app and Linux x64).
 #
 # There is deliberately no darwin-x64 build. install.sh refuses that triple with
 # a sentence telling the user what to do instead, rather than silently needing a
@@ -69,8 +69,9 @@ jobs:
           name: lapis-${{ matrix.triple }}
           path: dist/*
 
-  # Linux desktop asset: gpui-omarchy window (5b/5c). CLI release does not wait
-  # on this job (`needs: [cli]` below).
+  # Desktop assets: macOS arm64 Lapis.app and Linux x64 desktop archive.
+  # The CLI release does not wait on this job (`needs` below keeps CLI assets
+  # independent while a tagged release attaches them only when cli succeeds).
   desktop:
     name: desktop ${{ matrix.triple }}
     runs-on: ${{ matrix.os }}
@@ -78,16 +79,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # x64 only. gpui is never cross-compiled: a GUI binary nobody has run
-          # on the target architecture is not an asset, it is a guess.
+          - triple: darwin-arm64
+            os: macos-latest
           - triple: linux-x64
             os: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # 2026-10-16
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
       - uses: Swatinem/rust-cache@v2
+      - name: assert Apple Silicon runner
+        if: matrix.triple == 'darwin-arm64'
+        run: test "$(uname -m)" = "arm64"
       # gpui on Linux draws through blade/Vulkan and talks wayland + x11.
       - name: system libraries
+        if: matrix.triple == 'linux-x64'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -96,22 +105,52 @@ jobs:
             libasound2-dev libssl-dev
       - name: build (desktop on)
         run: cargo build --release --locked --bin lapis --features desktop
-      - name: strip
+      - name: strip (Linux)
+        if: matrix.triple == 'linux-x64'
         run: strip target/release/lapis || true
-      - name: package
+      - name: prepare PDFium runtime (macOS)
+        if: matrix.triple == 'darwin-arm64'
+        run: python3 scripts/pdfium-runtime.py --platform mac-arm64 --destination dist/pdfium
+      - name: bundle Lapis.app
+        if: matrix.triple == 'darwin-arm64'
+        run: scripts/bundle-macos.sh --binary target/release/lapis --pdfium-dir dist/pdfium --out dist/Lapis.app
+      - name: verify bundled app
+        if: matrix.triple == 'darwin-arm64'
+        run: codesign --verify --deep --strict dist/Lapis.app
+      - name: package macOS desktop
+        if: matrix.triple == 'darwin-arm64'
         run: |
           mkdir -p dist
-          tar -C target/release -czf "dist/lapis-desktop-${{ matrix.triple }}.tar.gz" lapis
-          cd dist && shasum -a 256 "lapis-desktop-${{ matrix.triple }}.tar.gz" > "lapis-desktop-${{ matrix.triple }}.tar.gz.sha256"
+          tar -C dist -czf dist/lapis-desktop-darwin-arm64.tar.gz Lapis.app
+          cd dist && shasum -a 256 lapis-desktop-darwin-arm64.tar.gz > lapis-desktop-darwin-arm64.tar.gz.sha256
+      - name: prepare PDFium runtime (Linux)
+        if: matrix.triple == 'linux-x64'
+        run: python3 scripts/pdfium-runtime.py --platform linux-x64 --destination dist/stage-pdfium
+      - name: assemble Linux desktop archive
+        if: matrix.triple == 'linux-x64'
+        run: |
+          mkdir -p dist/stage/pdfium
+          install -m 0755 target/release/lapis dist/stage/lapis
+          install -m 0755 dist/stage-pdfium/libpdfium.so dist/stage/libpdfium.so
+          cp -R dist/stage-pdfium/licenses dist/stage/pdfium/
+          install -m 0644 dist/stage-pdfium/pdfium-runtime.json dist/stage/pdfium/pdfium-runtime.json
+          install -m 0644 assets/desktop/lapis.desktop dist/stage/lapis.desktop
+          install -m 0644 assets/lapis-app-icon.png dist/stage/lapis-app-icon.png
+          install -m 0755 scripts/install-desktop-linux.sh dist/stage/install-desktop-linux.sh
+          tar -C dist/stage -czf dist/lapis-desktop-linux-x64.tar.gz \
+            lapis libpdfium.so pdfium lapis.desktop lapis-app-icon.png install-desktop-linux.sh
+          cd dist && shasum -a 256 lapis-desktop-linux-x64.tar.gz > lapis-desktop-linux-x64.tar.gz.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: lapis-desktop-${{ matrix.triple }}
-          path: dist/*
+          path: |
+            dist/lapis-desktop-${{ matrix.triple }}.tar.gz
+            dist/lapis-desktop-${{ matrix.triple }}.tar.gz.sha256
 
   release:
     name: attach to release
-    needs: [cli]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [cli, desktop]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.cli.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

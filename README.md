@@ -72,6 +72,7 @@ Repo: [Hedronite/lapis-lattice](https://github.com/Hedronite/lapis-lattice).
 | Artifact | Install | What you get |
 |---|---|---|
 | **CLI / TUI / MCP** (`lapis` binary) | `install.sh` or `cargo install --git … --bin lapis` | The app: vault, TUI, JSON CLI, MCP |
+| **Desktop app** (`Lapis.app` / Linux `.desktop`) | Desktop Release archive (macOS arm64 / Linux x64) or build with `--features desktop` | Native notes workspace with graph, code graph and media viewer |
 | **Engine library** (`lapis-lattice`) | `cargo add lapis-lattice` (this tree: `0.6.0`; crates.io until publish: `0.4.2`) | Embedded SQLite+FTS5 index crate — no `lapis` binary |
 
 **One command** — `install.sh` downloads the latest GitHub Release binary (currently `v0.4.2`, `lapis --version` → `0.4.2`) for Apple Silicon, Linux x64, or Linux arm64. Rust is only needed if there is no asset for your machine (Intel Mac today):
@@ -105,6 +106,30 @@ Do **not** run `cargo install lapis` (someone else’s yanked crate), `brew inst
 ```bash
 xattr -d com.apple.quarantine ./lapis
 codesign -s - -f ./lapis
+```
+
+### Desktop app (macOS arm64 and Linux x64)
+
+Desktop Release assets are separate from the CLI binaries:
+
+- `lapis-desktop-darwin-arm64.tar.gz` — `Lapis.app` with a 10-size `Lapis.icns`, optional bundled PDFium (`Contents/Frameworks/libpdfium.dylib` plus notices and `pdfium-runtime.json` under `Contents/Resources/pdfium/`) and nested ad-hoc signatures.
+- `lapis-desktop-linux-x64.tar.gz` — `lapis`, `libpdfium.so`, `pdfium/`, `lapis.desktop`, `lapis-app-icon.png` and `install-desktop-linux.sh`.
+
+Run `lapis init ~/Notes` once before launching from Finder: a Finder-launched app has no shell arguments, so the first-run config must already record the vault. From a source checkout:
+
+```bash
+cargo build --release --locked --bin lapis --features desktop
+python3 scripts/pdfium-runtime.py --platform mac-arm64 --destination dist/pdfium
+scripts/bundle-macos.sh --binary target/release/lapis --pdfium-dir dist/pdfium --install
+```
+
+`bundle-macos.sh --install` writes `/Applications/Lapis.app` unless `--out` is given. On Linux extract `lapis-desktop-linux-x64.tar.gz` and run its `install-desktop-linux.sh` (or build with `--features desktop`, prepare `python3 scripts/pdfium-runtime.py --platform linux-x64 --destination dist/pdfium-linux`, and run `scripts/install-desktop-linux.sh --pdfium-dir dist/pdfium-linux`). The Linux installer writes `lapis`, optional `libpdfium.so`/`pdfium/`, the hicolor icon and a rewritten `lapis.desktop` under the current user's directories.
+
+macOS bundles are ad-hoc signed, not Developer ID notarized. If a browser download is quarantined, clear the flag and re-sign ad hoc:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Lapis.app
+codesign --force --deep --sign - /Applications/Lapis.app
 ```
 
 Full contract: [docs/install.md](docs/install.md).
@@ -155,9 +180,22 @@ lapis --vault ~/Notes doctor
 
 ## Desktop and Phantom integration
 
-`lapis desktop` (built with `--features desktop`; off in the default CLI asset) opens the GPUI workspace. The graph view carries a `Notes` / `Code` source toggle in its toolbar: `Notes` stays the default vault graph, and `Code` loads the live code graph from a local `phantom-fractal` `v0.4.0` (`PHANTOM_PIN` `a7be9b72`) subprocess. Discovery accepts only an executable named `phantom-fractal` — from an absolute `$LAPIS_PHANTOM_BINARY` when set, otherwise `PATH` — never `fract`; Lapis talks to it directly with zero daemon and no Phantom database access. Probe and non-graph calls are capped at `1 MiB` / `5s`, while `graph` calls use an `8 MiB` / `15s` cap; each call runs `phantom-fractal --json` once with an allowlisted child environment. If Phantom is absent, `lapis desktop --check` prints `Phantom not found` and exits 0, and the desktop shows a graceful `Phantom not found` status card instead of a modal or crash.
+`lapis desktop` (built with `--features desktop`; off in the default CLI asset) opens the GPUI workspace. The graph view carries a `Notes` / `Code` source toggle in its toolbar: `Notes` stays the default vault graph, and `Code` loads the live code graph from a local `phantom-fractal` `v0.4.0` (`PHANTOM_PIN` `a7be9b72`) subprocess. Discovery accepts only an executable named `phantom-fractal`: an absolute `$LAPIS_PHANTOM_BINARY` when set, otherwise `[phantom] binary` from the config, otherwise `PATH`; only when launched inside a macOS `*.app/Contents/MacOS` bundle does it try a trailing `$HOME/.local/bin` then `/opt/homebrew/bin` fallback. Never `fract`. A configured path that is relative or not an executable `phantom-fractal` is refused with a warning naming only the variable or config key and does not fall back. Lapis talks to Phantom directly with zero daemon and no Phantom database access. Probe and non-graph calls are capped at `1 MiB` / `5s`, while `graph` calls use an `8 MiB` / `15s` cap; each call runs `phantom-fractal --json` once with an allowlisted child environment. If Phantom is absent, `lapis desktop --check` prints `Phantom not found` and exits 0, and the desktop shows a graceful `Phantom not found` status card instead of a modal or crash.
 
 In `Code` mode the toolbar provides a repo selector with a `[stale]` marker, a `Files` / `Symbols` granularity toggle, and focus `Depth 1..5` plus `Clear focus` controls. Clicking or pressing Enter on a `Files` node focuses it with `--kind=file --focus=<path> --depth=N`; `Inspect symbols` drills into that file with a client-side filter over a `2,000`-node symbol snapshot, keeping the file's symbols and their 1-hop neighbours with an honest truncation banner when capped. In `Symbols` mode, selecting a symbol focuses it server-side with `--kind=symbol --focus=<stable_key> --depth=N`. The preview card builds a file preview locally from the `GraphNode` and incident edges with zero subprocess spawn, while symbol previews run off-thread through `show --id=<stable_key>`. The honest HUD surfaces `stale`, `exact: false` / `inexact`, `reasons` with optional counts, and `truncated` / `2,000`-node cap notices; the legend shows language colour swatches for Rust, Go, TypeScript and Other plus a dashed key for inexact/heuristic edges. Both `Notes` and `Code` snapshots pass through the same Lua `graph_view` pipeline. Absent Phantom, an empty repository registry and graph errors render status cards with refresh guidance.
+
+### Desktop media
+
+The workspace opens standalone `jpg`, `jpeg`, `png`, `webp`, `gif` and `svg` files in a read-only Image Viewer tab. The toolbar shows format, dimensions and human file size (GIF adds frame count and a `capped` notice when the frame budget truncates). Fit is the default: it preserves aspect ratio and never upscales a small image above 100%. Manual zoom covers `0.25x`–`8.0x` (`+`/`=`, `-`, `0` for 100%, `f` for Fit, or the toolbar buttons), arrow keys scroll, and the checkerboard backdrop toggle (`b` or toolbar) reveals transparency. Decode is bounded: at most 25 MiB per file, 16 MP for a static image or SVG raster, SVG width/height up to 2400 px with 16 MP max and external image href resolvers disabled, and animated GIFs up to 120 frames, 64 MiB and 8 MP per frame (delays clamp to at least 20 ms, defaulting to 100 ms). SVG re-rasterizes when rendered width changes by more than 32 px (raster width clamped to 320–2400 px). The viewer keeps a stable image id so animated GIFs advance, and leaving or hiding the tab cancels work and drops cached GPU textures.
+
+Reading view runs an AST-safe sanitizer before `wiki::to_markdown_links`. A standalone local image such as `![[pic.png|320]]` or `![alt](rel/pic.png)` becomes a cached inline image card (64–720 px wide); an inline local image rewrites to `[alt](<lapis-image:target>)`. Every remote/external Markdown image (`http://`, `https://`, `file://`, `data:`, protocol-relative `//`) and every raw HTML `<img>` tag — single-line, multiline inside an HTML block, or unclosed — becomes `[Remote image blocked (offline): <host-or-alt>]`, so no remote request or `ImageNode` is created. Fenced and inline code stay verbatim, and non-image wiki embeds such as `![[other-note]]`, `![[other-note|Alias]]` and `![[paper.pdf]]` pass through untouched for normal wiki links. Clicking an inline image card, a `lapis-image:` Reading link, or a Live `![[...]]` pill opens the standalone Image Viewer; image tabs are read-only and report no word count.
+
+Configure Phantom in `~/.config/lapis/config.toml` with:
+
+```toml
+[phantom]
+binary = "/opt/homebrew/bin/phantom-fractal"
+```
 
 ## In-place edit
 

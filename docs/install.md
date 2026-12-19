@@ -57,6 +57,54 @@ Rust (`https://rustup.rs`) and exits 1.
 
 Windows: installer prints “macOS and Linux only” and exits 1 until we have a job.
 
+## Desktop app (`Lapis.app` on macOS arm64, `.desktop` on Linux x64)
+
+Desktop builds are separate from the CLI tarballs. Tagged Releases attach:
+
+- `lapis-desktop-darwin-arm64.tar.gz` — `Lapis.app` with all ten `Lapis.icns` sizes, `Info.plist` (`org.lapis-lattice.lapis`), nested ad-hoc signatures, and optional PDFium at `Contents/Frameworks/libpdfium.dylib` with notices/manifest under `Contents/Resources/pdfium/`.
+- `lapis-desktop-linux-x64.tar.gz` — `lapis`, `libpdfium.so`, `pdfium/` (`licenses/` + `pdfium-runtime.json`), `lapis.desktop`, `lapis-app-icon.png` and `install-desktop-linux.sh`.
+
+**First-run prerequisite for Finder launch:** create and record the vault before opening the app icon. A Finder-launched `.app` receives no shell arguments or environment, so `lapis init` must write the vault into `~/.config/lapis/config.toml` first:
+
+```bash
+lapis init ~/Notes
+```
+
+### macOS arm64
+
+```bash
+cargo build --release --locked --bin lapis --features desktop
+python3 scripts/pdfium-runtime.py --platform mac-arm64 --destination dist/pdfium
+scripts/bundle-macos.sh --binary target/release/lapis --pdfium-dir dist/pdfium --install
+```
+
+`scripts/bundle-macos.sh --install` writes `/Applications/Lapis.app` unless `--out` is passed. The bundle is ad-hoc signed, not Developer ID notarized. If a browser download carries quarantine and Gatekeeper rejects it:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Lapis.app
+codesign --force --deep --sign - /Applications/Lapis.app
+```
+
+### Linux x64
+
+From an extracted `lapis-desktop-linux-x64.tar.gz`, run the bundled installer:
+
+```bash
+./install-desktop-linux.sh
+```
+
+From a source checkout, build the desktop binary, prepare the Linux PDFium runtime, then run:
+
+```bash
+cargo build --release --locked --bin lapis --features desktop
+python3 scripts/pdfium-runtime.py --platform linux-x64 --destination dist/pdfium-linux
+scripts/install-desktop-linux.sh --binary target/release/lapis --pdfium-dir dist/pdfium-linux
+```
+
+The Linux installer places `lapis` in `${LAPIS_BIN:-$HOME/.local/bin}`, installs sibling `libpdfium.so` and `pdfium/` when provided, installs the icon at `${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/1024x1024/apps/lapis.png`, and writes a `lapis.desktop` with an absolute `Exec=` to `${XDG_DATA_HOME:-$HOME/.local/share}/applications/lapis.desktop`. It refreshes the desktop/icon caches only when `update-desktop-database` / `gtk-update-icon-cache` are present.
+
+Phantom binary discovery for the desktop can also be pinned in `~/.config/lapis/config.toml` under `[phantom] binary = "/absolute/path/to/phantom-fractal"`; the precedence is documented in [desktop-workspace.md](desktop-workspace.md) and [README.md](../README.md).
+
 ## What `install.sh` does (exact sequence)
 
 1. Detect OS/arch: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`. Refuse anything else.

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Desktop media
+
+- Added a bounded offline image host decoder for desktop tabs: `jpg`, `jpeg`, `png`, `webp`, `gif` and `svg` decode within file/raster/frame budgets (25 MiB file, 16 MP static/SVG raster, SVG 2400 px dimension cap, GIF 120 frames / 64 MiB / 8 MP per frame, 20 ms minimum delay), with SVG image href resolvers disabled and `Kind::Image` recognized by the host.
+- Added the native GPUI `ImageViewer` for read-only image tabs: fit, `0.25x`–`8.0x` zoom, 100%, checkerboard backdrop, reload, arrow-key scroll, SVG crisp re-rasterization above 32 px width change, animated GIF delay/frame metadata and a stable image id; cached inline image cards render local Reading images at 64–720 px and open the standalone viewer on click.
+- Added AST-safe zero-egress Reading embeds: standalone local images become cached inline cards, inline local images rewrite to `lapis-image:` links, remote/external Markdown images and raw HTML `<img>` tags (including multiline HTML blocks and unclosed tags) become offline placeholders, code stays verbatim, non-image wiki embeds pass through untouched, and Live `![[...]]` pills or Reading image links open the viewer.
+- Added macOS arm64 packaging with `scripts/bundle-macos.sh` (`Lapis.app`, 10-size `Lapis.icns`, `org.lapis-lattice.lapis`, nested ad-hoc signatures, optional PDFium frameworks/notices) and Linux packaging with `assets/desktop/lapis.desktop`, `scripts/install-desktop-linux.sh` and `pack-release.yml` darwin-arm64/linux-x64 desktop archives plus optional PDFium runtime.
+- Phantom discovery now honors an absolute `[phantom] binary` config value between `$LAPIS_PHANTOM_BINARY` and `PATH`, refuses relative or invalid configured paths without fallback, and adds a macOS `.app`-only `$HOME/.local/bin` / `/opt/homebrew/bin` trailing fallback.
+
 ## 0.6.0 — 2026-12-16
 ### Live code graph (A2 + A3 Desktop)
 
