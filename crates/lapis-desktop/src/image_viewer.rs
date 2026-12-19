@@ -147,6 +147,18 @@ impl ImageViewer {
     }
 
     #[cfg(test)]
+    pub(crate) fn pump_after_scale_change_for_test(
+        &mut self,
+        requested_width: u32,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.requested_width = requested_width;
+        self.inflight_width = None;
+        self.after_scale_change(window, cx);
+    }
+
+    #[cfg(test)]
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }

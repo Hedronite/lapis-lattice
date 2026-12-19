@@ -960,6 +960,9 @@ mod tests {
         let inline = reading_parts("Intro ![alt](pic.png) tail\n");
         assert!(matches!(inline.as_slice(), [ReadingPart::Markdown(_)]), "{inline:?}");
         assert!(joined(&inline).contains("Intro [alt](<lapis-image:pic.png>) tail"), "{inline:?}");
+        let ending = reading_parts("Intro ![alt](pic.png)\n");
+        assert!(matches!(ending.as_slice(), [ReadingPart::Markdown(_)]), "{ending:?}");
+        assert!(joined(&ending).contains("Intro [alt](<lapis-image:pic.png>)"), "{ending:?}");
         let quoted = reading_parts("> before\n>\n> ![[inside.png]]\n\n![[outside.png]]\n");
         let blocks: Vec<_> = quoted
             .iter()

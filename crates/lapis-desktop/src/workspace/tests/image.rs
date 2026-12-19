@@ -942,6 +942,10 @@ fn viewport_body(cx: &mut TestAppContext) {
                     "expected fit scale {expected}, got {}",
                     viewer.zoom_scale()
                 );
+                let scale_epoch = viewer.epoch();
+                viewer.pump_after_scale_change_for_test(1000, window, cx);
+                assert_eq!(viewer.requested_width(), 552);
+                assert_eq!(viewer.epoch(), scale_epoch + 1);
                 let before = viewer.epoch();
                 viewer.set_visible(false, window, cx);
                 assert_eq!(viewer.epoch(), before + 1);
