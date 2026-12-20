@@ -6,50 +6,50 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use lapis_desktop::services::{
-    TerminalCaps, TerminalEngineKind, TerminalId, TerminalLaunchPreset, TerminalSnapshot,
-    TerminalSpawnRequest,
-};
+use lapis_desktop::services::{TerminalCaps, TerminalEngineKind};
 
-pub mod discover;
-pub mod engine;
-pub mod install_nu;
-pub mod osc7501;
+pub(crate) mod discover;
+pub(crate) mod engine;
+pub(crate) mod install_nu;
+pub(crate) mod osc7501;
 
 #[cfg(feature = "desktop")]
-pub mod alacritty;
+pub(crate) mod alacritty;
 
 /// Hard cap on concurrent PTY sessions.
-pub const MAX_TERMINAL_SESSIONS: usize = 16;
+pub(crate) const MAX_TERMINAL_SESSIONS: usize = 16;
 /// Default grid columns when a request leaves the size unset.
-pub const DEFAULT_COLS: u16 = 80;
+pub(crate) const DEFAULT_COLS: u16 = 80;
 /// Default grid rows when a request leaves the size unset.
-pub const DEFAULT_ROWS: u16 = 24;
+pub(crate) const DEFAULT_ROWS: u16 = 24;
 /// Default cell pixel width (80 x 10 = 800).
-pub const DEFAULT_CELL_W_PX: u16 = 10;
+pub(crate) const DEFAULT_CELL_W_PX: u16 = 10;
 /// Default cell pixel height (24 x 20 = 480).
-pub const DEFAULT_CELL_H_PX: u16 = 20;
+pub(crate) const DEFAULT_CELL_H_PX: u16 = 20;
 /// Error returned by the non-desktop manager stubs.
-pub const DESKTOP_ONLY: &str = "Terminal sessions require the desktop build (`--features desktop`)";
+#[cfg(any(test, not(feature = "desktop")))]
+pub(crate) const DESKTOP_ONLY: &str = "Terminal sessions require the desktop build (`--features desktop`)";
 
 /// Capabilities for a configured engine setting. G1a ships Alacritty only.
 ///
 /// # Errors
 /// Returns an error when the Ghostty engine is explicitly requested before G3a.
-pub fn caps_for_setting(setting: TerminalEngineKind) -> Result<TerminalCaps, String> {
+pub(crate) fn caps_for_setting(setting: TerminalEngineKind) -> Result<TerminalCaps, String> {
     #[cfg(not(feature = "desktop"))]
     {
-        let _ = setting;
+        let _ignored = setting;
         Err(DESKTOP_ONLY.into())
     }
     #[cfg(feature = "desktop")]
     {
-        let _ = engine::resolve_engine(setting)?;
+        let _ignored = engine::resolve_engine(setting)?;
         Ok(TerminalCaps {
             engine: TerminalEngineKind::Alacritty,
-            kitty_graphics: false,
-            kitty_keyboard: true,
-            osc7501: true,
+            features: lapis_desktop::services::TerminalFeatureCaps {
+                kitty_graphics: false,
+                kitty_keyboard: true,
+                osc7501: true,
+            },
             mouse_sgr_pixels: false,
             max_sessions: MAX_TERMINAL_SESSIONS,
         })
@@ -60,7 +60,7 @@ pub fn caps_for_setting(setting: TerminalEngineKind) -> Result<TerminalCaps, Str
 ///
 /// # Errors
 /// Returns an error when validation, I/O, or a child command fails.
-pub fn with_manager<T>(
+pub(crate) fn with_manager<T>(
     operation: impl FnOnce(&mut TerminalManager) -> Result<T, String>,
 ) -> Result<T, String> {
     static MANAGER: OnceLock<Mutex<TerminalManager>> = OnceLock::new();
@@ -70,10 +70,10 @@ pub fn with_manager<T>(
 }
 
 #[cfg(feature = "desktop")]
-pub use desktop::TerminalRuntime as TerminalManager;
+pub(crate) use desktop::TerminalRuntime as TerminalManager;
 
 #[cfg(not(feature = "desktop"))]
-pub use stub::TerminalRuntime as TerminalManager;
+pub(crate) use stub::TerminalRuntime as TerminalManager;
 
 #[cfg(feature = "desktop")]
 mod desktop {
@@ -141,10 +141,10 @@ mod desktop {
             self.closed = true;
             self.terminate_group();
             if let Some(mut child) = self.child.take() {
-                let _ = child.try_wait();
+                let _ignored = child.try_wait();
                 let reaper =
                     std::thread::Builder::new().name("lapis-terminal-reaper".into()).spawn(move || {
-                        let _ = child.wait();
+                        let _ignored = child.wait();
                     });
                 drop(reaper);
             }
@@ -163,7 +163,7 @@ mod desktop {
                 }
                 return;
             }
-            let _ = self.killer.kill();
+            let _ignored = self.killer.kill();
         }
     }
 
@@ -175,7 +175,7 @@ mod desktop {
 
     /// PTY session runtime. Sessions are bounded, ids and snapshot revisions are monotonic.
     #[derive(Default)]
-    pub struct TerminalRuntime {
+    pub(crate) struct TerminalRuntime {
         sessions: HashMap<TerminalId, Session>,
         next_id: u64,
         snapshot_revision: u64,
@@ -183,7 +183,7 @@ mod desktop {
 
     impl TerminalRuntime {
         /// Construct an empty runtime.
-        pub fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self::default()
         }
 
@@ -192,7 +192,7 @@ mod desktop {
         /// # Errors
         /// Returns an error for the session cap, unknown vault/root, missing tool,
         /// unsupported engine, or PTY/child startup failure.
-        pub fn spawn(&mut self, request: &TerminalSpawnRequest) -> Result<TerminalId, String> {
+        pub(crate) fn spawn(&mut self, request: &TerminalSpawnRequest) -> Result<TerminalId, String> {
             if self.sessions.len() >= MAX_TERMINAL_SESSIONS {
                 return Err(format!("terminal session limit reached ({MAX_TERMINAL_SESSIONS})"));
             }
@@ -212,7 +212,7 @@ mod desktop {
         ///
         /// # Errors
         /// Returns an error when the session is missing or the PTY rejects the write.
-        pub fn write(&mut self, id: TerminalId, bytes: &[u8]) -> Result<(), String> {
+        pub(crate) fn write(&mut self, id: TerminalId, bytes: &[u8]) -> Result<(), String> {
             let session =
                 self.sessions.get(&id).ok_or_else(|| format!("terminal session {} not found", id.0))?;
             session.write(bytes)
@@ -222,7 +222,7 @@ mod desktop {
         ///
         /// # Errors
         /// Returns an error when the session is missing, dimensions are zero, or resize fails.
-        pub fn resize(
+        pub(crate) fn resize(
             &mut self,
             id: TerminalId,
             cols: u16,
@@ -239,7 +239,7 @@ mod desktop {
         ///
         /// # Errors
         /// Returns an error when the session is missing.
-        pub fn snapshot(&mut self, id: TerminalId) -> Result<TerminalSnapshot, String> {
+        pub(crate) fn snapshot(&mut self, id: TerminalId) -> Result<TerminalSnapshot, String> {
             let session =
                 self.sessions.get(&id).ok_or_else(|| format!("terminal session {} not found", id.0))?;
             let mut snapshot = {
@@ -256,7 +256,7 @@ mod desktop {
         ///
         /// # Errors
         /// Returns an error when the session is missing.
-        pub fn close(&mut self, id: TerminalId) -> Result<(), String> {
+        pub(crate) fn close(&mut self, id: TerminalId) -> Result<(), String> {
             let Some(mut session) = self.sessions.remove(&id) else {
                 return Err(format!("terminal session {} not found", id.0));
             };
@@ -295,8 +295,11 @@ mod desktop {
         drop(pair.slave);
         let reader = pair.master.try_clone_reader().map_err(|e| format!("pty reader: {e}"))?;
         let writer = pair.master.take_writer().map_err(|e| format!("pty writer: {e}"))?;
-        let worker: Box<dyn engine::TerminalEngine + Send> =
+        let mut worker: Box<dyn engine::TerminalEngine + Send> =
             Box::new(alacritty::AlacrittyEngine::new(cols, rows, request.scrollback.clamp(100, 50_000)));
+        let _caps_used = worker.capabilities();
+        let _tick_used = worker.tick_animations(0);
+        let _kind_used = worker.engine_kind();
         let engine = Arc::new(Mutex::new(worker));
         let writer = Arc::new(Mutex::new(writer));
         let pgid = pair.master.process_group_leader().or_else(|| child.process_id().map(|pid| pid as i32));
@@ -305,7 +308,7 @@ mod desktop {
         let thread_writer = Arc::clone(&writer);
         std::thread::Builder::new()
             .name("lapis-terminal-reader".into())
-            .spawn(move || reader_loop(reader, thread_engine, thread_writer))
+            .spawn(move || reader_loop(reader, &thread_engine, &thread_writer))
             .map_err(|error| format!("spawn terminal reader: {error}"))?;
         Ok(Session {
             master: pair.master,
@@ -353,7 +356,7 @@ mod desktop {
         request: &TerminalSpawnRequest,
         tools: &discover::Discoveries,
     ) -> Result<Launch, String> {
-        let _ = engine::resolve_engine(request.engine)?;
+        let _ignored = engine::resolve_engine(request.engine)?;
         if request.preset == TerminalLaunchPreset::KittyBrowser {
             if tools.kb.is_none() {
                 return Err("KittyBrowser (`kb`) was not found in PATH".into());
@@ -399,8 +402,8 @@ mod desktop {
 
     pub(super) fn reader_loop(
         mut reader: Box<dyn Read + Send>,
-        engine: Arc<Mutex<Box<dyn engine::TerminalEngine + Send>>>,
-        writer: Arc<Mutex<Box<dyn Write + Send>>>,
+        engine: &Arc<Mutex<Box<dyn engine::TerminalEngine + Send>>>,
+        writer: &Arc<Mutex<Box<dyn Write + Send>>>,
     ) {
         let mut buf = [0u8; 8192];
         loop {
@@ -411,7 +414,7 @@ mod desktop {
                 Err(_) => break,
             };
             if let Some(chunk) = buf.get(..n) {
-                forward_responses(&engine, &writer, chunk);
+                forward_responses(engine, writer, chunk);
             }
         }
     }
@@ -435,7 +438,7 @@ mod desktop {
                 break;
             }
         }
-        let _ = output.flush();
+        let _ignored = output.flush();
     }
 
     #[cfg(test)]
@@ -444,37 +447,39 @@ mod desktop {
     }
 }
 
+#[cfg(any(test, not(feature = "desktop")))]
 mod stub {
-    use super::{DESKTOP_ONLY, TerminalId, TerminalSnapshot, TerminalSpawnRequest};
+    use super::DESKTOP_ONLY;
+    use lapis_desktop::services::{TerminalId, TerminalSnapshot, TerminalSpawnRequest};
 
     /// Non-desktop terminal manager stub: every operation reports the feature error.
     #[derive(Debug, Default)]
-    pub struct TerminalRuntime;
+    pub(crate) struct TerminalRuntime;
 
     impl TerminalRuntime {
         /// Construct the stub manager.
-        pub fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self
         }
         /// Always returns [`DESKTOP_ONLY`].
         ///
         /// # Errors
         /// Returns [`DESKTOP_ONLY`].
-        pub fn spawn(&mut self, _request: &TerminalSpawnRequest) -> Result<TerminalId, String> {
+        pub(crate) fn spawn(&mut self, _request: &TerminalSpawnRequest) -> Result<TerminalId, String> {
             Err(DESKTOP_ONLY.into())
         }
         /// Always returns [`DESKTOP_ONLY`].
         ///
         /// # Errors
         /// Returns [`DESKTOP_ONLY`].
-        pub fn write(&mut self, _id: TerminalId, _bytes: &[u8]) -> Result<(), String> {
+        pub(crate) fn write(&mut self, _id: TerminalId, _bytes: &[u8]) -> Result<(), String> {
             Err(DESKTOP_ONLY.into())
         }
         /// Always returns [`DESKTOP_ONLY`].
         ///
         /// # Errors
         /// Returns [`DESKTOP_ONLY`].
-        pub fn resize(
+        pub(crate) fn resize(
             &mut self,
             _id: TerminalId,
             _cols: u16,
@@ -488,14 +493,14 @@ mod stub {
         ///
         /// # Errors
         /// Returns [`DESKTOP_ONLY`].
-        pub fn snapshot(&mut self, _id: TerminalId) -> Result<TerminalSnapshot, String> {
+        pub(crate) fn snapshot(&mut self, _id: TerminalId) -> Result<TerminalSnapshot, String> {
             Err(DESKTOP_ONLY.into())
         }
         /// Always returns [`DESKTOP_ONLY`].
         ///
         /// # Errors
         /// Returns [`DESKTOP_ONLY`].
-        pub fn close(&mut self, _id: TerminalId) -> Result<(), String> {
+        pub(crate) fn close(&mut self, _id: TerminalId) -> Result<(), String> {
             Err(DESKTOP_ONLY.into())
         }
     }

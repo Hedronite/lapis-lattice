@@ -10,17 +10,20 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::test::TermSize;
-use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::term::{Config, RenderableCursor, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color as AnsiColor, CursorShape, NamedColor, Processor, Rgb};
 use lapis_desktop::services::{
-    Osc7501State, TerminalCaps, TerminalCell, TerminalColor, TerminalCursor, TerminalCursorShape,
-    TerminalEngineKind, TerminalModes, TerminalRow, TerminalSnapshot,
+    Osc7501State, TerminalCaps, TerminalCell, TerminalCellLayout, TerminalColor, TerminalCursor,
+    TerminalCursorShape, TerminalDecor, TerminalEngineKind, TerminalFeatureCaps, TerminalFont,
+    TerminalInputModes, TerminalModes, TerminalMouseModes, TerminalRow, TerminalScreenModes,
+    TerminalSnapshot,
 };
 
 use super::engine::TerminalEngine;
 use super::osc7501::Osc7501Parser;
 
 const DEFAULT_FG: TerminalColor = TerminalColor::new(216, 222, 233);
+#[cfg(test)]
 const DEFAULT_BG: TerminalColor = TerminalColor::new(30, 31, 41);
 
 #[rustfmt::skip]
@@ -103,7 +106,7 @@ impl EventListener for Listener {
 }
 
 /// `alacritty_terminal` text engine with queued VT responses and OSC 7501 snapshots.
-pub struct AlacrittyEngine {
+pub(crate) struct AlacrittyEngine {
     term: Term<Listener>,
     parser: Processor,
     replies: Arc<Mutex<Vec<PendingReply>>>,
@@ -116,7 +119,7 @@ pub struct AlacrittyEngine {
 
 impl AlacrittyEngine {
     /// Construct an engine with `cols` x `rows` cells and the given scrollback limit.
-    pub fn new(cols: u16, rows: u16, scrollback: usize) -> Self {
+    pub(crate) fn new(cols: u16, rows: u16, scrollback: usize) -> Self {
         let cols = cols.max(2);
         let rows = rows.max(1);
         let replies = Arc::new(Mutex::new(Vec::new()));
@@ -160,13 +163,7 @@ impl TerminalEngine for AlacrittyEngine {
         let default_background = resolve_color(AnsiColor::Named(NamedColor::Background), content.colors);
         let palette = (0..256).map(|index| palette_color(index, content.colors)).collect();
         let mode = content.mode;
-        let shape = map_cursor_shape(content.cursor.shape);
-        let cursor = TerminalCursor {
-            col: u16::try_from(content.cursor.point.column.0).unwrap_or(u16::MAX),
-            row: u16::try_from(content.cursor.point.line.0).unwrap_or(0),
-            visible: shape != TerminalCursorShape::Hidden,
-            shape,
-        };
+        let cursor = cursor_of(content.cursor);
         let mut lines: Vec<TerminalRow> = Vec::new();
         let mut cells = Vec::new();
         let mut wrapped = false;
@@ -222,9 +219,7 @@ impl TerminalEngine for AlacrittyEngine {
     fn capabilities(&self) -> TerminalCaps {
         TerminalCaps {
             engine: TerminalEngineKind::Alacritty,
-            kitty_graphics: false,
-            kitty_keyboard: true,
-            osc7501: true,
+            features: TerminalFeatureCaps { kitty_graphics: false, kitty_keyboard: true, osc7501: true },
             mouse_sgr_pixels: false,
             max_sessions: crate::terminal::MAX_TERMINAL_SESSIONS,
         }
@@ -236,17 +231,33 @@ impl TerminalEngine for AlacrittyEngine {
 }
 
 fn modes_from(mode: TermMode) -> TerminalModes {
-    let kitty_bits = u32::try_from((mode & TermMode::KITTY_KEYBOARD_PROTOCOL).bits() >> 18).unwrap_or(0);
+    let kitty_bits = (mode & TermMode::KITTY_KEYBOARD_PROTOCOL).bits() >> 18;
     TerminalModes {
-        application_cursor: mode.contains(TermMode::APP_CURSOR),
-        bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
-        focus_events: mode.contains(TermMode::FOCUS_IN_OUT),
-        mouse_report_click: mode.contains(TermMode::MOUSE_REPORT_CLICK),
-        mouse_drag: mode.contains(TermMode::MOUSE_DRAG),
-        mouse_motion: mode.contains(TermMode::MOUSE_MOTION),
-        sgr_mouse: mode.contains(TermMode::SGR_MOUSE),
-        alternate_screen: mode.contains(TermMode::ALT_SCREEN),
+        input: TerminalInputModes {
+            application_cursor: mode.contains(TermMode::APP_CURSOR),
+            bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+            focus_events: mode.contains(TermMode::FOCUS_IN_OUT),
+        },
+        mouse: TerminalMouseModes {
+            mouse_report_click: mode.contains(TermMode::MOUSE_REPORT_CLICK),
+            mouse_drag: mode.contains(TermMode::MOUSE_DRAG),
+            mouse_motion: mode.contains(TermMode::MOUSE_MOTION),
+        },
+        screen: TerminalScreenModes {
+            sgr_mouse: mode.contains(TermMode::SGR_MOUSE),
+            alternate_screen: mode.contains(TermMode::ALT_SCREEN),
+        },
         kitty_keyboard_flags: u8::try_from(kitty_bits).unwrap_or(0),
+    }
+}
+
+fn cursor_of(cursor: RenderableCursor) -> TerminalCursor {
+    let shape = map_cursor_shape(cursor.shape);
+    TerminalCursor {
+        col: u16::try_from(cursor.point.column.0).unwrap_or(u16::MAX),
+        row: u16::try_from(cursor.point.line.0).unwrap_or(0),
+        visible: shape != TerminalCursorShape::Hidden,
+        shape,
     }
 }
 
@@ -273,15 +284,21 @@ fn cell_snapshot(cell: &Cell, colors: &Colors) -> TerminalCell {
         text,
         foreground: resolve_color(cell.fg, colors),
         background: resolve_color(cell.bg, colors),
-        bold: flags.contains(Flags::BOLD),
-        dim: flags.contains(Flags::DIM),
-        italic: flags.contains(Flags::ITALIC),
-        underline: flags.intersects(Flags::ALL_UNDERLINES),
-        inverse: flags.contains(Flags::INVERSE),
-        hidden: flags.contains(Flags::HIDDEN),
-        strikeout: flags.contains(Flags::STRIKEOUT),
-        wide: flags.contains(Flags::WIDE_CHAR),
-        wide_spacer: flags.contains(Flags::WIDE_CHAR_SPACER),
+        font: TerminalFont {
+            bold: flags.contains(Flags::BOLD),
+            dim: flags.contains(Flags::DIM),
+            italic: flags.contains(Flags::ITALIC),
+        },
+        decor: TerminalDecor {
+            underline: flags.intersects(Flags::ALL_UNDERLINES),
+            inverse: flags.contains(Flags::INVERSE),
+            strikeout: flags.contains(Flags::STRIKEOUT),
+        },
+        layout: TerminalCellLayout {
+            hidden: flags.contains(Flags::HIDDEN),
+            wide: flags.contains(Flags::WIDE_CHAR),
+            wide_spacer: flags.contains(Flags::WIDE_CHAR_SPACER),
+        },
     }
 }
 
@@ -325,6 +342,14 @@ mod tests {
 
     /// # Panics
     /// Panics when snapshot assertions fail.
+    fn row(snapshot: &TerminalSnapshot, index: usize) -> &TerminalRow {
+        snapshot.lines.get(index).expect("row")
+    }
+
+    fn cell(snapshot: &TerminalSnapshot, row_index: usize, cell_index: usize) -> &TerminalCell {
+        row(snapshot, row_index).cells.get(cell_index).expect("cell")
+    }
+
     fn text_of(snapshot: &TerminalSnapshot) -> String {
         snapshot
             .lines
@@ -337,7 +362,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn feeds_text_cursor_colors_and_attributes() {
         let mut engine = AlacrittyEngine::new(10, 3, 100);
         assert_eq!(engine.engine_kind(), TerminalEngineKind::Alacritty);
@@ -352,50 +376,54 @@ mod tests {
         assert_eq!(snap.default_foreground, DEFAULT_FG);
         assert_eq!(snap.default_background, DEFAULT_BG);
         assert_eq!(snap.palette.len(), 256);
-        assert_eq!(snap.palette[1], ANSI[1]);
+        assert_eq!(snap.palette.get(1).expect("palette"), ANSI.get(1).expect("ansi"));
         assert!(snap.graphics.is_empty());
         assert_eq!(snap.osc7501, None);
-        assert!(engine.capabilities().osc7501);
+        assert!(engine.capabilities().features.osc7501);
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn styles_wide_and_combining_cells_and_modes() {
         let mut engine = AlacrittyEngine::new(8, 2, 100);
         engine.feed(b"\x1b[1;3;4;9;31mX\xe2\x80\x8by\xe4\xb8\xad\x1b[0m");
         let styled = engine.snapshot();
-        let cell = &styled.lines[0].cells[0];
-        assert!(cell.bold && cell.italic && cell.underline && cell.strikeout, "{cell:?}");
-        assert_eq!(cell.foreground, ANSI[1]);
-        assert!(cell.text.contains('X') && cell.text.contains('\u{200b}'));
-        let wide = &styled.lines[0].cells[2];
-        assert!(wide.wide && wide.text.contains('中'));
-        assert!(styled.lines[0].cells[3].wide_spacer);
+        let styled_cell = cell(&styled, 0, 0);
+        assert!(
+            styled_cell.font.bold
+                && styled_cell.font.italic
+                && styled_cell.decor.underline
+                && styled_cell.decor.strikeout,
+            "{styled_cell:?}"
+        );
+        assert_eq!(styled_cell.foreground, *ANSI.get(1).expect("ansi"));
+        assert!(styled_cell.text.contains('X') && styled_cell.text.contains('\u{200b}'));
+        let wide = cell(&styled, 0, 2);
+        assert!(wide.layout.wide && wide.text.contains('中'));
+        assert!(cell(&styled, 0, 3).layout.wide_spacer);
         engine.feed(b"\x1b[?25l\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[?1004h\x1b[=1;1u\x1b[>1u");
         let snap = engine.snapshot();
         assert!(!snap.cursor.visible);
         assert_eq!(snap.cursor.shape, TerminalCursorShape::Hidden);
-        assert!(snap.modes.alternate_screen);
-        assert!(snap.modes.bracketed_paste && snap.modes.focus_events);
-        assert!(snap.modes.mouse_report_click);
-        assert!(!snap.modes.mouse_drag && !snap.modes.mouse_motion);
-        assert!(snap.modes.sgr_mouse);
+        assert!(snap.modes.screen.alternate_screen);
+        assert!(snap.modes.input.bracketed_paste && snap.modes.input.focus_events);
+        assert!(snap.modes.mouse.mouse_report_click);
+        assert!(!snap.modes.mouse.mouse_drag && !snap.modes.mouse.mouse_motion);
+        assert!(snap.modes.screen.sgr_mouse);
         assert_eq!(snap.modes.kitty_keyboard_flags, 1);
         engine.feed(b"\x1b[?1002h");
-        assert!(engine.snapshot().modes.mouse_drag);
+        assert!(engine.snapshot().modes.mouse.mouse_drag);
         engine.feed(b"\x1b[?1003h");
-        assert!(engine.snapshot().modes.mouse_motion);
+        assert!(engine.snapshot().modes.mouse.mouse_motion);
         engine.feed(
             b"\x1b[?1049l\x1b[>0u\x1b[?25h\x1b[?1h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l",
         );
         let snap = engine.snapshot();
-        assert!(!snap.modes.alternate_screen && !snap.modes.mouse_report_click);
-        assert!(snap.modes.application_cursor);
+        assert!(!snap.modes.screen.alternate_screen && !snap.modes.mouse.mouse_report_click);
+        assert!(snap.modes.input.application_cursor);
         assert!(snap.cursor.visible);
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn queues_da1_cursor_and_color_replies() {
         let mut engine = AlacrittyEngine::new(10, 4, 100);
         engine.feed(b"\x1b[c\x1b[6n\x1b]10;?\x1b\\\x1b]11;?\x1b\\");
@@ -405,23 +433,22 @@ mod tests {
             .map(|b| String::from_utf8(b).expect("utf8"))
             .collect::<Vec<_>>();
         assert_eq!(responses.len(), 4, "{responses:?}");
-        assert_eq!(responses[0], "\x1b[?6c");
-        assert_eq!(responses[1], "\x1b[1;1R");
-        assert_eq!(responses[2], "\x1b]10;rgb:d8d8/dede/e9e9\x1b\\");
-        assert_eq!(responses[3], "\x1b]11;rgb:1e1e/1f1f/2929\x1b\\");
+        assert_eq!(responses.first().expect("da1").as_str(), "\x1b[?6c");
+        assert_eq!(responses.get(1).expect("cursor").as_str(), "\x1b[1;1R");
+        assert_eq!(responses.get(2).expect("fg").as_str(), "\x1b]10;rgb:d8d8/dede/e9e9\x1b\\");
+        assert_eq!(responses.get(3).expect("bg").as_str(), "\x1b]11;rgb:1e1e/1f1f/2929\x1b\\");
         assert!(engine.take_responses().is_empty());
         engine.resize(20, 5, 9, 18);
         engine.feed(b"\x1b]4;1;rgb:12/34/56\x1b\\\x1b[31mX");
         let snap = engine.snapshot();
-        assert_eq!(snap.lines[0].cells[0].foreground, TerminalColor::new(0x12, 0x34, 0x56));
-        assert_eq!(snap.palette[1], TerminalColor::new(0x12, 0x34, 0x56));
+        assert_eq!(cell(&snap, 0, 0).foreground, TerminalColor::new(0x12, 0x34, 0x56));
+        assert_eq!(snap.palette.get(1).expect("palette"), &TerminalColor::new(0x12, 0x34, 0x56));
         engine.feed(b"\x1b]10;rgb:ab/cd/ef\x1b\\\x1b]10;?\x1b\\");
         let color = String::from_utf8(engine.take_responses().remove(0)).expect("utf8");
         assert!(color.contains("abab/cdcd/efef"), "{color}");
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn resize_scrollback_and_osc7501_status() {
         let mut engine = AlacrittyEngine::new(5, 2, 20);
         engine.feed(b"a\r\nb\r\nc\r\nd\r\ne");
@@ -447,12 +474,11 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn palette_edges_and_cursor_shapes_and_wrapping() {
         let mut engine = AlacrittyEngine::new(10, 2, 10);
         engine.feed(b"\x1b[2J\x1b[1;1H");
         let snap = engine.snapshot();
-        assert_eq!(snap.lines[0].cells[0].text, " ");
+        assert_eq!(cell(&snap, 0, 0).text, " ");
         let colors = Colors::default();
         assert_eq!(palette_color(16, &colors), TerminalColor::new(0, 0, 0));
         assert_eq!(palette_color(231, &colors), TerminalColor::new(255, 255, 255));
@@ -472,6 +498,6 @@ mod tests {
         assert_eq!(map_cursor_shape(CursorShape::HollowBlock), TerminalCursorShape::HollowBlock);
         engine.feed(b"0123456789ABCDEFGHIJ");
         let snap = engine.snapshot();
-        assert!(snap.lines[0].wrapped, "wrapped flag set on last cell");
+        assert!(row(&snap, 0).wrapped, "wrapped flag set on last cell");
     }
 }

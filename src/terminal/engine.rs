@@ -5,7 +5,7 @@ use lapis_desktop::services::{TerminalCaps, TerminalEngineKind, TerminalSnapshot
 
 /// One terminal emulation backend. All methods are called by the PTY session
 /// or its owner; the engine itself never performs I/O.
-pub trait TerminalEngine: Send {
+pub(crate) trait TerminalEngine: Send {
     /// Feed PTY output bytes into the terminal parser.
     fn feed(&mut self, bytes: &[u8]);
     /// Resize the grid and report the cell pixel metrics.
@@ -27,7 +27,7 @@ pub trait TerminalEngine: Send {
 ///
 /// # Errors
 /// Returns an error when Ghostty is requested before the G3a engine is wired.
-pub fn resolve_engine(requested: TerminalEngineKind) -> Result<TerminalEngineKind, String> {
+pub(crate) fn resolve_engine(requested: TerminalEngineKind) -> Result<TerminalEngineKind, String> {
     if requested != TerminalEngineKind::Ghostty {
         return Ok(TerminalEngineKind::Alacritty);
     }
@@ -56,8 +56,8 @@ mod tests {
         use crate::terminal::alacritty::AlacrittyEngine;
         let caps = AlacrittyEngine::new(2, 2, 1).capabilities();
         assert_eq!(caps.engine, TerminalEngineKind::Alacritty);
-        assert!(!caps.kitty_graphics);
-        assert!(caps.osc7501);
+        assert!(!caps.features.kitty_graphics);
+        assert!(caps.features.osc7501);
         assert_eq!(caps.max_sessions, crate::terminal::MAX_TERMINAL_SESSIONS);
     }
 }

@@ -55,25 +55,25 @@ pub(crate) struct PhantomConfig {
 /// `[terminal]`: embedded terminal engine, multiplexer, shell, and scrollback.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(default)]
-pub struct TerminalConfig {
+pub(crate) struct TerminalConfig {
     /// Engine preference: `auto` (default), `ghostty`, or `alacritty`.
     #[serde(default)]
-    pub engine: TerminalEngineSetting,
+    pub(crate) engine: TerminalEngineSetting,
     /// Multiplexer default: `herdr` (default), `none`, `zellij`, or `rex`.
     #[serde(default)]
-    pub mux: TerminalMuxSetting,
+    pub(crate) mux: TerminalMuxSetting,
     /// Direct shell: unset/`auto`, `fish`, `nu`, or an absolute executable path.
     #[serde(default, deserialize_with = "deserialize_terminal_shell")]
-    pub shell: Option<String>,
+    pub(crate) shell: Option<String>,
     /// Scrollback lines retained per terminal (default 5000, clamped 100..=50000).
     #[serde(default = "default_terminal_scrollback", deserialize_with = "deserialize_terminal_scrollback")]
-    pub scrollback: usize,
+    pub(crate) scrollback: usize,
 }
 
 /// `[terminal] engine` setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
-pub enum TerminalEngineSetting {
+pub(crate) enum TerminalEngineSetting {
     /// Prefer Ghostty when linked, otherwise Alacritty.
     #[default]
     Auto,
@@ -86,7 +86,7 @@ pub enum TerminalEngineSetting {
 /// `[terminal] mux` setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
-pub enum TerminalMuxSetting {
+pub(crate) enum TerminalMuxSetting {
     /// Attach or create a vault-scoped Herdr session.
     #[default]
     Herdr,
@@ -106,13 +106,6 @@ impl Default for TerminalConfig {
             shell: None,
             scrollback: default_terminal_scrollback(),
         }
-    }
-}
-
-impl TerminalConfig {
-    /// Scrollback clamped to the supported `100..=50_000` window.
-    pub fn scrollback(&self) -> usize {
-        self.scrollback.clamp(100, 50_000)
     }
 }
 
@@ -138,9 +131,9 @@ impl From<TerminalMuxSetting> for lapis_desktop::services::TerminalMuxKind {
 }
 
 /// Smallest accepted scrollback line count.
-pub const MIN_TERMINAL_SCROLLBACK: usize = 100;
+pub(crate) const MIN_TERMINAL_SCROLLBACK: usize = 100;
 /// Largest accepted scrollback line count.
-pub const MAX_TERMINAL_SCROLLBACK: usize = 50_000;
+pub(crate) const MAX_TERMINAL_SCROLLBACK: usize = 50_000;
 
 fn default_terminal_scrollback() -> usize {
     5_000
@@ -832,7 +825,6 @@ mod tests {
         assert_eq!(c.terminal.mux, TerminalMuxSetting::Herdr);
         assert_eq!(c.terminal.shell, None);
         assert_eq!(c.terminal.scrollback, 5_000);
-        assert_eq!(c.terminal.scrollback(), 5_000);
         let c: Config = toml::from_str(
             "[terminal]\nengine = \"ghostty\"\nmux = \"zellij\"\nshell = \"nu\"\nscrollback = 12000\n",
         )
@@ -844,34 +836,20 @@ mod tests {
         let c: Config = toml::from_str("[terminal]\nengine = \"alacritty\"\nmux = \"none\"\n").unwrap();
         assert_eq!(c.terminal.engine, TerminalEngineSetting::Alacritty);
         assert_eq!(c.terminal.mux, TerminalMuxSetting::None);
-        assert_eq!(
-            lapis_desktop::services::TerminalEngineKind::from(c.terminal.engine),
-            lapis_desktop::services::TerminalEngineKind::Alacritty
-        );
-        assert_eq!(
-            lapis_desktop::services::TerminalMuxKind::from(c.terminal.mux),
-            lapis_desktop::services::TerminalMuxKind::None
-        );
-        assert_eq!(
-            lapis_desktop::services::TerminalEngineKind::from(TerminalEngineSetting::Auto),
-            lapis_desktop::services::TerminalEngineKind::Auto
-        );
-        assert_eq!(
-            lapis_desktop::services::TerminalEngineKind::from(TerminalEngineSetting::Ghostty),
-            lapis_desktop::services::TerminalEngineKind::Ghostty
-        );
-        assert_eq!(
-            lapis_desktop::services::TerminalMuxKind::from(TerminalMuxSetting::Herdr),
-            lapis_desktop::services::TerminalMuxKind::Herdr
-        );
-        assert_eq!(
-            lapis_desktop::services::TerminalMuxKind::from(TerminalMuxSetting::Zellij),
-            lapis_desktop::services::TerminalMuxKind::Zellij
-        );
-        assert_eq!(
-            lapis_desktop::services::TerminalMuxKind::from(TerminalMuxSetting::Rex),
-            lapis_desktop::services::TerminalMuxKind::Rex
-        );
+    }
+
+    /// # Panics
+    /// Panics only when a test or invariant assertion fails.
+    #[test]
+    fn terminal_config_enum_conversions_cover_all_variants() {
+        use lapis_desktop::services::{TerminalEngineKind, TerminalMuxKind};
+        assert_eq!(TerminalEngineKind::from(TerminalEngineSetting::Auto), TerminalEngineKind::Auto);
+        assert_eq!(TerminalEngineKind::from(TerminalEngineSetting::Ghostty), TerminalEngineKind::Ghostty);
+        assert_eq!(TerminalEngineKind::from(TerminalEngineSetting::Alacritty), TerminalEngineKind::Alacritty);
+        assert_eq!(TerminalMuxKind::from(TerminalMuxSetting::Herdr), TerminalMuxKind::Herdr);
+        assert_eq!(TerminalMuxKind::from(TerminalMuxSetting::None), TerminalMuxKind::None);
+        assert_eq!(TerminalMuxKind::from(TerminalMuxSetting::Zellij), TerminalMuxKind::Zellij);
+        assert_eq!(TerminalMuxKind::from(TerminalMuxSetting::Rex), TerminalMuxKind::Rex);
     }
 
     /// # Panics
@@ -882,11 +860,6 @@ mod tests {
         assert_eq!(low.terminal.scrollback, 100);
         let high: Config = toml::from_str("[terminal]\nscrollback = 999999\n").unwrap();
         assert_eq!(high.terminal.scrollback, 50_000);
-        let mut manual = TerminalConfig::default();
-        manual.scrollback = 1;
-        assert_eq!(manual.scrollback(), 100);
-        manual.scrollback = 999_999;
-        assert_eq!(manual.scrollback(), 50_000);
         for shell in ["auto", "fish", "nu", "/opt/homebrew/bin/fish"] {
             let c: Config = toml::from_str(&format!("[terminal]\nshell = \"{shell}\"\n")).unwrap();
             assert_eq!(c.terminal.shell.as_deref(), Some(shell));

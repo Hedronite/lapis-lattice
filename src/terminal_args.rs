@@ -12,14 +12,14 @@ use crate::terminal::install_nu::{NuInstallOptions, install_nu};
 
 /// Arguments for `lapis terminal`. The terminal is handled before vault/config resolution.
 #[derive(Debug, Args)]
-pub struct TerminalArgs {
+pub(crate) struct TerminalArgs {
     #[command(subcommand)]
-    pub command: TerminalCommand,
+    pub(crate) command: TerminalCommand,
 }
 
 /// Supported terminal maintenance actions.
 #[derive(Debug, Subcommand)]
-pub enum TerminalCommand {
+pub(crate) enum TerminalCommand {
     /// Install pinned Nushell 0.118.0 (MIT) explicitly: verifies SHA-256, signs on macOS, smoke-tests it.
     #[command(name = "install-nu")]
     InstallNu(TerminalInstallNuArgs),
@@ -27,13 +27,13 @@ pub enum TerminalCommand {
 
 /// Arguments for `lapis terminal install-nu`.
 #[derive(Debug, Args)]
-pub struct TerminalInstallNuArgs {
+pub(crate) struct TerminalInstallNuArgs {
     /// Destination directory (default: `<app_data>/lapis`).
     #[arg(long, value_name = "DIR")]
-    pub dest_dir: Option<PathBuf>,
+    pub(crate) dest_dir: Option<PathBuf>,
     /// Use an already-downloaded official archive instead of running curl.
     #[arg(long, value_name = "PATH")]
-    pub archive_file: Option<PathBuf>,
+    pub(crate) archive_file: Option<PathBuf>,
 }
 
 /// Run the selected terminal maintenance command.
@@ -69,7 +69,11 @@ mod tests {
             "/tmp/nu.tar.gz",
         ])
         .expect("parse terminal install-nu");
-        let crate::cli::Command::Terminal(args) = cli.command() else { panic!("terminal command") };
+        let mut parsed = None;
+        if let crate::cli::Command::Terminal(args) = cli.command() {
+            parsed = Some(args);
+        }
+        let args = parsed.expect("terminal command");
         let TerminalCommand::InstallNu(install) = args.command;
         assert_eq!(install.dest_dir.as_deref(), Some(std::path::Path::new("/tmp/dest")));
         assert_eq!(install.archive_file.as_deref(), Some(std::path::Path::new("/tmp/nu.tar.gz")));

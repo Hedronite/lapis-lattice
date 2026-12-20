@@ -55,7 +55,6 @@ fn standard_fixture(label: &str) -> (PathBuf, PathBuf) {
     (dir, archive)
 }
 
-#[expect(clippy::missing_panics_doc, reason = "test assertions")]
 fn sha_of(path: &Path) -> String {
     let mut file = fs::File::open(path).expect("open fixture");
     let mut bytes = Vec::new();
@@ -68,7 +67,6 @@ fn sha_of(path: &Path) -> String {
 }
 
 #[test]
-#[expect(clippy::missing_panics_doc, reason = "test assertions")]
 fn pins_are_complete_and_unknown_platform_refused() {
     assert_eq!(
         current_pin().expect("supported host"),
@@ -80,7 +78,6 @@ fn pins_are_complete_and_unknown_platform_refused() {
 }
 
 #[test]
-#[expect(clippy::missing_panics_doc, reason = "test assertions")]
 fn checksum_mismatch_leaves_destination_untouched() {
     let (dir, archive) = standard_fixture("sha");
     let dest = dir.join("dest");
@@ -102,7 +99,6 @@ fn checksum_mismatch_leaves_destination_untouched() {
 }
 
 #[test]
-#[expect(clippy::missing_panics_doc, reason = "test assertions")]
 fn positive_install_extracts_only_allowed_files_and_smokes_version() {
     let (dir, archive) = standard_fixture("positive");
     let digest = sha_of(&archive);
@@ -128,7 +124,6 @@ fn positive_install_extracts_only_allowed_files_and_smokes_version() {
 }
 
 #[test]
-#[expect(clippy::missing_panics_doc, reason = "test assertions")]
 fn listing_validation_rejects_unsafe_paths_links_and_non_regular_entries() {
     for bad in ["../evil", "/absolute", "a/./b", "a//b", "a\\b", "a\0b", ""] {
         assert!(validate_name(bad).is_err(), "path {bad:?} must be rejected");
@@ -153,8 +148,7 @@ fn listing_validation_rejects_unsafe_paths_links_and_non_regular_entries() {
 }
 
 #[test]
-#[expect(clippy::missing_panics_doc, reason = "test assertions")]
-fn fixtures_cover_missing_nested_outside_and_link_archives() {
+fn fixtures_cover_missing_nested_and_outside_roots() {
     let dir = temp_root("fixtures");
     let parent = dir.join("src");
     let root = parent.join("root");
@@ -178,6 +172,12 @@ fn fixtures_cover_missing_nested_outside_and_link_archives() {
     write_file(&parent3.join("other/file"), b"x", false);
     let archive3 = make_tar(&parent3, &["root", "other"]);
     assert!(validate_archive(&archive3).expect_err("outside root").contains("outside root"));
+    fs::remove_dir_all(dir).expect("cleanup");
+}
+
+#[test]
+fn fixtures_cover_corrupt_empty_and_link_archives() {
+    let dir = temp_root("fixtures-links");
     let missing = dir.join("missing.tar.gz");
     assert!(validate_archive(&missing).expect_err("missing tar").contains("tar -tzf failed"));
     let bad_gz = dir.join("bad.tar.gz");
@@ -214,7 +214,6 @@ fn fixtures_cover_missing_nested_outside_and_link_archives() {
 }
 
 #[test]
-#[expect(clippy::missing_panics_doc, reason = "test assertions")]
 fn download_and_publish_failure_paths_are_covered() {
     let (dir, archive) = standard_fixture("download");
     let digest = sha_of(&archive);
@@ -250,7 +249,6 @@ fn download_and_publish_failure_paths_are_covered() {
 }
 
 #[test]
-#[expect(clippy::missing_panics_doc, reason = "test assertions")]
 fn smoke_and_tool_failures_are_reported_with_context() {
     let dir = temp_root("tools");
     let wrong = dir.join("wrong");
@@ -276,8 +274,7 @@ fn smoke_and_tool_failures_are_reported_with_context() {
 }
 
 #[test]
-#[expect(clippy::missing_panics_doc, reason = "test assertions")]
-fn entry_validation_and_finish_guards_are_covered() {
+fn entry_validation_guards_are_covered() {
     let mut root = None;
     let mut seen = Seen::default();
     let file = "-rw-r--r-- 0 0 1 Dec 19 00:00 root/nu";
@@ -304,21 +301,25 @@ fn entry_validation_and_finish_guards_are_covered() {
     assert!(
         validate_entry(&mut root, &mut seen, "root/sub/", dir).expect_err("nested dir").contains("directory")
     );
+}
+
+#[test]
+fn finish_guards_cover_missing_flags() {
     assert_eq!(
-        finish_archive(Some("root".into()), Seen { nu: true, license: true }).expect("complete"),
+        finish_archive(Some("root".into()), &Seen { nu: true, license: true }).expect("complete"),
         "root"
     );
-    assert!(finish_archive(None, Seen::default()).expect_err("empty").contains("empty"));
+    assert!(finish_archive(None, &Seen::default()).expect_err("empty").contains("empty"));
     assert!(
-        finish_archive(Some("root".into()), Seen::default()).expect_err("missing both").contains("missing")
+        finish_archive(Some("root".into()), &Seen::default()).expect_err("missing both").contains("missing")
     );
     assert!(
-        finish_archive(Some("root".into()), Seen { nu: true, license: false })
+        finish_archive(Some("root".into()), &Seen { nu: true, license: false })
             .expect_err("missing license")
             .contains("missing")
     );
     assert!(
-        finish_archive(Some("root".into()), Seen { nu: false, license: true })
+        finish_archive(Some("root".into()), &Seen { nu: false, license: true })
             .expect_err("missing nu")
             .contains("missing")
     );

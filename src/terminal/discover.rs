@@ -9,29 +9,29 @@ use lapis_desktop::services::TerminalMuxKind;
 
 /// Tools discovered for terminal launch and palette actions.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Discoveries {
+pub(crate) struct Discoveries {
     /// Fish shell executable.
-    pub fish: Option<PathBuf>,
+    pub(crate) fish: Option<PathBuf>,
     /// Nushell executable (system or lazily installed under the data dir).
-    pub nu: Option<PathBuf>,
+    pub(crate) nu: Option<PathBuf>,
     /// Herdr multiplexer executable.
-    pub herdr: Option<PathBuf>,
+    pub(crate) herdr: Option<PathBuf>,
     /// Zellij multiplexer executable.
-    pub zellij: Option<PathBuf>,
+    pub(crate) zellij: Option<PathBuf>,
     /// Rex session executable.
-    pub rex: Option<PathBuf>,
+    pub(crate) rex: Option<PathBuf>,
     /// KittyBrowser (`kb`) executable.
-    pub kb: Option<PathBuf>,
+    pub(crate) kb: Option<PathBuf>,
 }
 
 /// Child terminal type for direct shells.
-pub const CHILD_TERM: &str = "xterm-256color";
+pub(crate) const CHILD_TERM: &str = "xterm-256color";
 /// Child color capability advertised to every spawned program.
-pub const CHILD_COLORTERM: &str = "truecolor";
+pub(crate) const CHILD_COLORTERM: &str = "truecolor";
 /// Locale used when the parent has no non-empty LANG.
-pub const DEFAULT_LANG: &str = "en_US.UTF-8";
+pub(crate) const DEFAULT_LANG: &str = "en_US.UTF-8";
 /// Herdr's pane variables that must never leak into a child.
-pub const HERDR_ENV_KEYS: [&str; 6] = [
+pub(crate) const HERDR_ENV_KEYS: [&str; 6] = [
     "HERDR_ENV",
     "HERDR_PANE_ID",
     "HERDR_TAB_ID",
@@ -41,7 +41,7 @@ pub const HERDR_ENV_KEYS: [&str; 6] = [
 ];
 
 /// Platform data directory for Lapis: macOS Application Support, or XDG data home.
-pub fn data_dir() -> Option<PathBuf> {
+pub(crate) fn data_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let xdg = std::env::var_os("XDG_DATA_HOME");
     data_dir_from(home.as_deref(), xdg.as_deref(), cfg!(target_os = "macos"))
@@ -58,7 +58,7 @@ fn data_dir_from(home: Option<&Path>, xdg: Option<&OsStr>, macos: bool) -> Optio
 }
 
 /// True when `path` is a regular executable file.
-pub fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else { return false };
     if !meta.is_file() {
         return false;
@@ -98,7 +98,7 @@ fn search_dirs(path_var: Option<&OsStr>, home: Option<&Path>, macos: bool) -> Ve
 
 /// Discover all supported terminal tools under explicit directories. `nu` uses
 /// the trailing `<data_dir>/lapis/bin` directory only as its last fallback.
-pub fn discover_in(dirs: &[PathBuf], data_dir: Option<&Path>) -> Discoveries {
+pub(crate) fn discover_in(dirs: &[PathBuf], data_dir: Option<&Path>) -> Discoveries {
     let find = |program: &str| dirs.iter().map(|dir| dir.join(program)).find(|p| is_executable(p));
     let nu = find("nu").or_else(|| data_dir.map(|d| d.join("bin").join("nu")).filter(|p| is_executable(p)));
     Discoveries {
@@ -112,7 +112,7 @@ pub fn discover_in(dirs: &[PathBuf], data_dir: Option<&Path>) -> Discoveries {
 }
 
 /// Discover tools against this process's environment.
-pub fn discover_all() -> Discoveries {
+pub(crate) fn discover_all() -> Discoveries {
     let env_path = std::env::var_os("PATH");
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let data = data_dir();
@@ -126,7 +126,7 @@ pub fn discover_all() -> Discoveries {
 /// # Errors
 /// Returns an error when a named shell is unavailable, a configured path is not
 /// an absolute executable, or no shell fallback can be found.
-pub fn choose_shell(
+pub(crate) fn choose_shell(
     shell: Option<&str>,
     discoveries: &Discoveries,
     env_shell: Option<&OsStr>,
@@ -172,7 +172,7 @@ fn auto_shell(discoveries: &Discoveries, env_shell: Option<&OsStr>) -> Result<Pa
 
 /// Map a vault path to a Herdr session name `lapis-<slug>-<hash8>` using only
 /// ASCII `[A-Za-z0-9._-]`, non-empty and never `.` or `..`.
-pub fn herdr_session_slug(vault: &Path) -> String {
+pub(crate) fn herdr_session_slug(vault: &Path) -> String {
     let raw = vault.to_string_lossy();
     let basis = vault.file_name().map(|name| name.to_string_lossy()).unwrap_or_else(|| raw.clone());
     let mut slug = String::new();
@@ -211,7 +211,7 @@ fn child_path(inherited: &[(OsString, OsString)], data_dir: Option<&Path>) -> Os
 }
 
 #[cfg(feature = "desktop")]
-pub use command_env::apply_child_env;
+pub(crate) use command_env::apply_child_env;
 
 #[cfg(feature = "desktop")]
 mod command_env {
@@ -222,7 +222,7 @@ mod command_env {
 
     /// Strip ALL inherited `HERDR_*` keys, then set a clean `TERM`,
     /// `COLORTERM=truecolor`, `LANG`, `TMPDIR`, and trailing data-bin `PATH`.
-    pub fn apply_child_env(
+    pub(crate) fn apply_child_env(
         cmd: &mut CommandBuilder,
         inherited: &[(OsString, OsString)],
         data_dir: Option<&Path>,
@@ -250,14 +250,14 @@ mod command_env {
 /// Resolve the mux command for a preset/mux setting. `None` means use a direct
 /// shell; missing mux binaries degrade cleanly only for the default preset.
 #[derive(Debug)]
-pub struct MuxLaunch {
+pub(crate) struct MuxLaunch {
     /// Multiplexer executable path.
-    pub program: PathBuf,
+    pub(crate) program: PathBuf,
     /// Multiplexer command arguments.
-    pub args: Vec<String>,
+    pub(crate) args: Vec<String>,
 }
 
-pub fn mux_command(
+pub(crate) fn mux_command(
     preset: lapis_desktop::services::TerminalLaunchPreset,
     mux: TerminalMuxKind,
     discoveries: &Discoveries,
@@ -293,7 +293,6 @@ pub fn mux_command(
 mod tests {
     use super::*;
 
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn temp_dir(label: &str) -> PathBuf {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -303,7 +302,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn write_exe(path: &Path, body: &str) {
         use std::os::unix::fs::PermissionsExt;
         if let Some(parent) = path.parent() {
@@ -314,7 +312,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn data_dir_uses_platform_rules() {
         let home = Path::new("/home/operator");
         assert_eq!(
@@ -338,7 +335,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn search_dirs_keep_path_order_and_append_fallbacks() {
         let home = Path::new("/home/me");
         let dirs = search_dirs(Some(OsStr::new("/a:/b:/a")), Some(home), true);
@@ -354,7 +350,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn discover_reads_executables_and_nu_data_fallback() {
         let root = temp_dir("tools");
         let bin = root.join("path");
@@ -379,7 +374,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn choose_shell_precedes_fish_nu_shell_then_sh() {
         let mut d = Discoveries::default();
         let fish = PathBuf::from("/opt/fish");
@@ -408,7 +402,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn choose_shell_checks_absolute_config_paths() {
         let root = temp_dir("shell");
         let exe = root.join("myshell");
@@ -425,13 +418,12 @@ mod tests {
         write_exe(&relative, "#!/bin/sh\n");
         let relative_error =
             choose_shell(Some(&relative.to_string_lossy()), &d, None).expect_err("relative existing");
-        let _ = std::fs::remove_file(&relative);
+        let _ignored = std::fs::remove_file(&relative);
         assert!(relative_error.contains("absolute"), "{relative_error}");
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn herdr_session_slug_is_safe_for_arbitrary_paths() {
         let long = format!("/vaults/{}", "a".repeat(300));
         for case in [
@@ -466,7 +458,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn herdr_keys_and_child_path_and_tmpdir() {
         let inherited = vec![
             (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
@@ -483,7 +474,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn mux_command_maps_presets_and_falls_back_when_missing() {
         use lapis_desktop::services::TerminalLaunchPreset as Preset;
         let mut d = Discoveries::default();
@@ -502,7 +492,14 @@ mod tests {
             mux_command(Preset::Zellij, TerminalMuxKind::None, &d, slug).expect("zellij").program,
             PathBuf::from("/bin/zellij")
         );
-        assert_eq!(mux_command(Preset::Rex, TerminalMuxKind::None, &d, slug).expect("rex").args[0], "attach");
+        assert_eq!(
+            mux_command(Preset::Rex, TerminalMuxKind::None, &d, slug)
+                .expect("rex")
+                .args
+                .first()
+                .expect("arg"),
+            "attach"
+        );
         assert!(mux_command(Preset::DefaultShell, TerminalMuxKind::None, &d, slug).is_none());
         assert!(mux_command(Preset::Fish, TerminalMuxKind::Herdr, &d, slug).is_none());
         assert!(mux_command(Preset::KittyBrowser, TerminalMuxKind::Herdr, &d, slug).is_none());
@@ -511,7 +508,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn data_dir_and_discover_all_match_process_environment() {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let xdg = std::env::var_os("XDG_DATA_HOME");
@@ -524,7 +520,6 @@ mod tests {
 
     #[cfg(feature = "desktop")]
     #[test]
-    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn apply_child_env_strips_all_herdr_and_sets_clean_fields() {
         let inherited = vec![
             (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),

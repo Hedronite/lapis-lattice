@@ -16,29 +16,29 @@ use sha2::{Digest, Sha256};
 use super::discover;
 
 /// Pinned Nushell release used by every platform branch.
-pub const NU_VERSION: &str = "0.118.0";
+pub(crate) const NU_VERSION: &str = "0.118.0";
 const MAX_ARCHIVE_BYTES: u64 = 268_435_456;
 
 /// One pinned platform asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NuPin {
+pub(crate) struct NuPin {
     /// Target label.
-    pub platform: &'static str,
+    pub(crate) platform: &'static str,
     /// Official release URL.
-    pub url: &'static str,
+    pub(crate) url: &'static str,
     /// Pinned tarball SHA-256.
-    pub sha256: &'static str,
+    pub(crate) sha256: &'static str,
 }
 
 /// macOS arm64 official archive.
-pub const PIN_MACOS_AARCH64: NuPin = NuPin {
+pub(crate) const PIN_MACOS_AARCH64: NuPin = NuPin {
     platform: "macos-aarch64",
     url: "https://github.com/nushell/nushell/releases/download/0.118.0/nu-0.118.0-aarch64-apple-darwin.tar.gz",
     sha256: "c5068c9eb4f4d78504ac8acf5899655964db42ee6aa443256970bf02e89a046c",
 };
 
 /// Linux x86-64 official archive.
-pub const PIN_LINUX_X86_64: NuPin = NuPin {
+pub(crate) const PIN_LINUX_X86_64: NuPin = NuPin {
     platform: "linux-x86_64",
     url: "https://github.com/nushell/nushell/releases/download/0.118.0/nu-0.118.0-x86_64-unknown-linux-gnu.tar.gz",
     sha256: "914a5c3ba77a5c9395400247fd132de523b94026c16ff26921434a7ecd67c010",
@@ -46,18 +46,19 @@ pub const PIN_LINUX_X86_64: NuPin = NuPin {
 
 /// Options for one explicit install.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NuInstallOptions {
+pub(crate) struct NuInstallOptions {
     /// Destination directory; defaults to `<app_data>/lapis`.
-    pub dest_dir: Option<PathBuf>,
+    pub(crate) dest_dir: Option<PathBuf>,
     /// Existing local archive (offline/tests); otherwise downloaded with system curl.
-    pub archive_file: Option<PathBuf>,
+    pub(crate) archive_file: Option<PathBuf>,
 }
 
 /// Current platform pin.
 ///
 /// # Errors
 /// Returns an unsupported-platform error on other targets.
-pub fn current_pin() -> Result<NuPin, String> {
+pub(crate) fn current_pin() -> Result<NuPin, String> {
+    let _all_pins = (PIN_MACOS_AARCH64, PIN_LINUX_X86_64);
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         Ok(PIN_MACOS_AARCH64)
@@ -85,7 +86,7 @@ pub fn current_pin() -> Result<NuPin, String> {
 /// Returns an error when the platform is unsupported, curl or the SHA-256
 /// check fails, the archive is unsafe or incomplete, signing fails, or the
 /// `nu --version` smoke does not report the pinned version.
-pub fn install_nu(options: &NuInstallOptions) -> Result<NuInstallResult, String> {
+pub(crate) fn install_nu(options: &NuInstallOptions) -> Result<NuInstallResult, String> {
     let pin = current_pin()?;
     let dest = match &options.dest_dir {
         Some(dir) => dir.clone(),
@@ -128,7 +129,7 @@ fn prepare_staged(archive: &Path, stage: &Path, root: &str, macos: bool) -> Resu
         OsStr::new(nu_member.as_str()),
         OsStr::new(license_member.as_str()),
     ];
-    let _ = run_tool("tar", &args, "tar extract")?;
+    let _ignored = run_tool("tar", &args, "tar extract")?;
     let staged_nu = stage.join("nu");
     #[cfg(unix)]
     {
@@ -138,9 +139,9 @@ fn prepare_staged(archive: &Path, stage: &Path, root: &str, macos: bool) -> Resu
     }
     if macos {
         let sign = [OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-"), staged_nu.as_os_str()];
-        let _ = run_tool("codesign", &sign, "codesign --force --sign -")?;
+        let _ignored = run_tool("codesign", &sign, "codesign --force --sign -")?;
         let verify = [OsStr::new("--verify"), OsStr::new("--strict"), staged_nu.as_os_str()];
-        let _ = run_tool("codesign", &verify, "codesign --verify --strict")?;
+        let _ignored = run_tool("codesign", &verify, "codesign --verify --strict")?;
     }
     Ok(())
 }
@@ -162,7 +163,7 @@ fn publish(
     let final_license = license_dir.join("LICENSE");
     fs::rename(stage.join("nu"), &final_nu).map_err(|e| format!("install {}: {e}", final_nu.display()))?;
     if let Err(e) = fs::rename(stage.join("LICENSE"), &final_license) {
-        let _ = fs::remove_file(&final_nu);
+        let _ignored = fs::remove_file(&final_nu);
         return Err(format!("install {}: {e}", final_license.display()));
     }
     Ok(NuInstallResult { path: final_nu.display().to_string(), version, sha256: digest, signed })
@@ -210,7 +211,7 @@ impl Stage {
 
 impl Drop for Stage {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ignored = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -251,7 +252,7 @@ fn validate_archive(path: &Path) -> Result<String, String> {
         let line = verbose.get(index).copied().unwrap_or_default();
         validate_entry(&mut root, &mut seen, raw, line)?;
     }
-    finish_archive(root, seen)
+    finish_archive(root, &seen)
 }
 
 #[derive(Default)]
@@ -305,7 +306,7 @@ fn validate_file_entry(root: &mut Option<String>, seen: &mut Seen, name: &str) -
 
 /// # Errors
 /// Returns an error when validation, I/O, or an external command fails.
-fn finish_archive(root: Option<String>, seen: Seen) -> Result<String, String> {
+fn finish_archive(root: Option<String>, seen: &Seen) -> Result<String, String> {
     let Some(root) = root else { return Err("tar archive is empty".into()) };
     if !seen.nu || !seen.license {
         return Err("tar archive is missing nu or LICENSE".into());

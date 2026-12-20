@@ -2,7 +2,7 @@
 
 use super::*;
 use lapis_desktop::services::{
-    TerminalEngineKind, TerminalLaunchPreset, TerminalMuxKind, TerminalSpawnRequest,
+    TerminalEngineKind, TerminalId, TerminalLaunchPreset, TerminalMuxKind, TerminalSpawnRequest,
 };
 
 /// # Panics
@@ -38,7 +38,7 @@ mod desktop_tests {
         })
         .take_while(|_| Instant::now() < deadline)
         .find(|text| text.contains(needle))
-        .unwrap_or_else(|| panic!("timed out waiting for {needle:?}"))
+        .expect("terminal output did not arrive before deadline")
     }
 
     fn shell_request(root: &str, shell: &str) -> TerminalSpawnRequest {
@@ -67,19 +67,14 @@ mod desktop_tests {
         let auto = caps_for_setting(TerminalEngineKind::Auto).expect("auto");
         assert_eq!(auto.engine, TerminalEngineKind::Alacritty);
         assert_eq!(auto.max_sessions, MAX_TERMINAL_SESSIONS);
-        assert!(!auto.kitty_graphics);
+        assert!(!auto.features.kitty_graphics);
         assert!(caps_for_setting(TerminalEngineKind::Alacritty).is_ok());
         assert!(
             caps_for_setting(TerminalEngineKind::Ghostty).expect_err("ghostty absent").contains("Ghostty")
         );
     }
 
-    /// # Panics
-    /// Panics only when a test or invariant assertion fails.
-    #[test]
-    fn spawn_default_pty_echo_scrollback_write_resize_and_close() {
-        let root = std::env::temp_dir().join(format!("lapis-term-echo-{}", std::process::id()));
-        std::fs::create_dir_all(&root).expect("temp root");
+    fn spawn_default_shell(root: &std::path::Path) -> (TerminalManager, TerminalId) {
         let mut manager = TerminalManager::new();
         let mut request = shell_request("", "/bin/sh");
         request.cols = 0;
@@ -88,6 +83,16 @@ mod desktop_tests {
         request.cell_height_px = 0;
         request.vault_root = root.display().to_string();
         let id = manager.spawn(&request).expect("spawn shell");
+        (manager, id)
+    }
+
+    /// # Panics
+    /// Panics only when a test or invariant assertion fails.
+    #[test]
+    fn spawn_default_pty_echo_scrollback_write_resize_and_close() {
+        let root = std::env::temp_dir().join(format!("lapis-term-echo-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("temp root");
+        let (mut manager, id) = spawn_default_shell(&root);
         assert_eq!(id, TerminalId(1));
         let size = desktop::test_master_size(&manager, id).expect("pty size");
         assert_eq!((size.cols, size.rows, size.pixel_width, size.pixel_height), (80, 24, 800, 480));
@@ -143,27 +148,27 @@ mod desktop_tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
+    fn spawn_sleeper(manager: &mut TerminalManager, root: &std::path::Path, name: &str) -> (TerminalId, i32) {
+        let path = script(root, name, "#!/bin/sh\nsleep 60 &\necho \"grandchild=$!\"\nsleep 60\n");
+        let mut request = shell_request("", &path.to_string_lossy());
+        request.mux = TerminalMuxKind::None;
+        let id = manager.spawn(&request).expect("spawn sleeper");
+        let text = wait_for_text(manager, id, "grandchild=");
+        let pid = text
+            .lines()
+            .find_map(|line| line.split("grandchild=").nth(1))
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|pid| pid.parse::<i32>().ok())
+            .expect("grandchild pid printed");
+        (id, pid)
+    }
+
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
     fn process_group_teardown_kills_child_and_grandchild_on_close_and_drop() {
         let root = std::env::temp_dir().join(format!("lapis-term-kill-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("temp root");
-        let spawn_script = |manager: &mut TerminalManager, name: &str, marker: &str| -> (TerminalId, i32) {
-            let path = script(&root, name, "#!/bin/sh\nsleep 60 &\necho \"grandchild=$!\"\nsleep 60\n");
-            let mut request = shell_request("", &path.to_string_lossy());
-            request.mux = TerminalMuxKind::None;
-            let id = manager.spawn(&request).expect("spawn sleeper");
-            let text = wait_for_text(manager, id, "grandchild=");
-            let pid = text
-                .lines()
-                .find_map(|line| line.split("grandchild=").nth(1))
-                .and_then(|rest| rest.trim().split_whitespace().next())
-                .and_then(|pid| pid.parse::<i32>().ok())
-                .expect("grandchild pid printed");
-            let _ = marker;
-            (id, pid)
-        };
         let alive = |pid: i32| {
             std::process::Command::new("kill")
                 .args(["-0", &pid.to_string()])
@@ -173,7 +178,7 @@ mod desktop_tests {
                 .unwrap_or(false)
         };
         let mut manager = TerminalManager::new();
-        let (id, grandchild) = spawn_script(&mut manager, "kill1.sh", "a");
+        let (id, grandchild) = spawn_sleeper(&mut manager, &root, "kill1.sh");
         assert!(alive(grandchild));
         manager.close(id).expect("close");
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -181,7 +186,7 @@ mod desktop_tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!alive(grandchild), "grandchild must die with close");
-        let (_id, grandchild2) = spawn_script(&mut manager, "kill2.sh", "b");
+        let (_id, grandchild2) = spawn_sleeper(&mut manager, &root, "kill2.sh");
         assert!(alive(grandchild2));
         drop(manager);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -234,7 +239,7 @@ mod desktop_tests {
         assert!(manager.spawn(&bad_cwd).expect_err("bad cwd").contains("not a directory"));
         for _ in 0..MAX_TERMINAL_SESSIONS {
             let id = manager.spawn(&shell_request("", "/usr/bin/true")).expect("spawn up to cap");
-            let _ = id;
+            let _ignored = id;
         }
         let error = manager.spawn(&shell_request("", "/usr/bin/true")).expect_err("cap reached");
         assert!(error.contains("session limit"), "{error}");
@@ -288,16 +293,18 @@ mod desktop_tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
-    #[test]
     /// # Panics
     /// Panics only when a test assertion fails.
-    fn resolve_launch_covers_presets_and_tool_missing_errors() {
+    #[test]
+    fn resolve_launch_reports_missing_tools_and_ghostty() {
         use std::path::PathBuf;
-        let mut tools = discover::Discoveries::default();
-        let mut request = TerminalSpawnRequest::default();
-        request.preset = TerminalLaunchPreset::KittyBrowser;
+        let tools = discover::Discoveries::default();
+        let mut request = TerminalSpawnRequest {
+            preset: TerminalLaunchPreset::KittyBrowser,
+            ..TerminalSpawnRequest::default()
+        };
         assert!(desktop::resolve_launch(&request, &tools).expect_err("kb missing").contains("kb"));
-        tools.kb = Some(PathBuf::from("/bin/kb"));
+        let tools = discover::Discoveries { kb: Some(PathBuf::from("/bin/kb")), ..tools };
         assert!(desktop::resolve_launch(&request, &tools).expect_err("ghostty missing").contains("Ghostty"));
         let cases = [
             (TerminalLaunchPreset::Fish, "fish"),
@@ -311,12 +318,23 @@ mod desktop_tests {
             let error = desktop::resolve_launch(&request, &tools).expect_err("missing tool");
             assert!(error.contains(needle), "{}: {error}", needle);
         }
-        tools.fish = Some(PathBuf::from("/bin/fish"));
-        tools.nu = Some(PathBuf::from("/bin/nu"));
-        tools.herdr = Some(PathBuf::from("/bin/herdr"));
-        tools.zellij = Some(PathBuf::from("/bin/zellij"));
-        tools.rex = Some(PathBuf::from("/bin/rex"));
-        request.preset = TerminalLaunchPreset::Fish;
+    }
+
+    /// # Panics
+    /// Panics only when a test assertion fails.
+    #[test]
+    fn resolve_launch_selects_programs() {
+        use std::path::PathBuf;
+        let tools = discover::Discoveries {
+            fish: Some(PathBuf::from("/bin/fish")),
+            nu: Some(PathBuf::from("/bin/nu")),
+            herdr: Some(PathBuf::from("/bin/herdr")),
+            zellij: Some(PathBuf::from("/bin/zellij")),
+            rex: Some(PathBuf::from("/bin/rex")),
+            kb: None,
+        };
+        let mut request =
+            TerminalSpawnRequest { preset: TerminalLaunchPreset::Fish, ..TerminalSpawnRequest::default() };
         assert_eq!(
             desktop::resolve_launch(&request, &tools).expect("fish").program,
             PathBuf::from("/bin/fish")
@@ -325,21 +343,40 @@ mod desktop_tests {
         assert_eq!(desktop::resolve_launch(&request, &tools).expect("nu").program, PathBuf::from("/bin/nu"));
         request.preset = TerminalLaunchPreset::Herdr;
         let herdr = desktop::resolve_launch(&request, &tools).expect("herdr");
-        assert_eq!((herdr.program, herdr.args[0].as_str()), (PathBuf::from("/bin/herdr"), "--session"));
+        assert_eq!(
+            (herdr.program, herdr.args.first().expect("arg").as_str()),
+            (PathBuf::from("/bin/herdr"), "--session")
+        );
         request.preset = TerminalLaunchPreset::Zellij;
         assert_eq!(
             desktop::resolve_launch(&request, &tools).expect("zellij").program,
             PathBuf::from("/bin/zellij")
         );
         request.preset = TerminalLaunchPreset::Rex;
-        assert_eq!(desktop::resolve_launch(&request, &tools).expect("rex").args[0], "attach");
-        request.preset = TerminalLaunchPreset::DefaultShell;
-        request.mux = TerminalMuxKind::Herdr;
-        request.vault_root = "/vaults/Notes".into();
+        assert_eq!(
+            desktop::resolve_launch(&request, &tools).expect("rex").args.first().expect("arg"),
+            "attach"
+        );
+    }
+
+    /// # Panics
+    /// Panics only when a test assertion fails.
+    #[test]
+    fn resolve_launch_selects_mux_and_direct_shell() {
+        use std::path::PathBuf;
+        let tools = discover::Discoveries {
+            herdr: Some(PathBuf::from("/bin/herdr")),
+            ..discover::Discoveries::default()
+        };
+        let mut request = TerminalSpawnRequest {
+            mux: TerminalMuxKind::Herdr,
+            vault_root: "/vaults/Notes".into(),
+            ..TerminalSpawnRequest::default()
+        };
         let muxed = desktop::resolve_launch(&request, &tools).expect("mux herdr");
         assert_eq!(muxed.program, PathBuf::from("/bin/herdr"));
-        assert_eq!(muxed.args[0], "--session");
-        assert!(muxed.args[1].starts_with("lapis-Notes-"), "{:?}", muxed.args);
+        assert_eq!(muxed.args.first().expect("arg"), "--session");
+        assert!(muxed.args.get(1).expect("arg").starts_with("lapis-Notes-"), "{:?}", muxed.args);
         request.mux = TerminalMuxKind::None;
         request.shell = Some("/bin/sh".into());
         let direct = desktop::resolve_launch(&request, &tools).expect("direct shell");
@@ -376,7 +413,7 @@ mod desktop_tests {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
             let item = self.0.next().transpose()?;
             let data = item.unwrap_or("");
-            let _ = buf.get_mut(..data.len()).map(|target| target.copy_from_slice(data.as_bytes()));
+            let _ignored = buf.get_mut(..data.len()).map(|target| target.copy_from_slice(data.as_bytes()));
             Ok(data.len())
         }
     }
@@ -399,9 +436,10 @@ mod desktop_tests {
         let engine: Arc<Mutex<Box<dyn TerminalEngine + Send>>> =
             Arc::new(Mutex::new(Box::new(AlacrittyEngine::new(8, 2, 10))));
         let writer: Arc<Mutex<Box<dyn std::io::Write + Send>>> = Arc::new(Mutex::new(Box::new(Vec::new())));
-        desktop::reader_loop(reader, Arc::clone(&engine), writer);
+        desktop::reader_loop(reader, &engine, &writer);
         let snapshot = engine.lock().expect("engine lock").snapshot();
-        let text: String = snapshot.lines[0].cells.iter().map(|cell| cell.text.as_str()).collect();
+        let text: String =
+            snapshot.lines.first().expect("row").cells.iter().map(|cell| cell.text.as_str()).collect();
         assert!(text.contains("in"), "interrupted read retried: {text:?}");
         assert!(!text.contains("bad"), "non-interrupted error stops reader: {text:?}");
     }

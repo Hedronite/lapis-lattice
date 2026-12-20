@@ -9,13 +9,13 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use lapis_desktop::services::{Osc7501Kind, Osc7501State};
 
 /// Longest accepted OSC sequence, from `ESC ]` through its terminator.
-pub const MAX_SEQUENCE_BYTES: usize = 4096;
+pub(crate) const MAX_SEQUENCE_BYTES: usize = 4096;
 /// Longest accepted label, counted in Unicode scalar values after stripping controls.
-pub const MAX_LABEL_CHARS: usize = 120;
+pub(crate) const MAX_LABEL_CHARS: usize = 120;
 
 /// Incremental OSC 7501 scanner. Feed arbitrary chunks; complete reports are returned in order.
 #[derive(Debug, Default)]
-pub struct Osc7501Parser {
+pub(crate) struct Osc7501Parser {
     state: Scan,
     body: Vec<u8>,
     overflow: bool,
@@ -32,12 +32,12 @@ enum Scan {
 
 impl Osc7501Parser {
     /// Construct an empty parser.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Feed one chunk of terminal bytes and return every valid OSC 7501 report it completed.
-    pub fn feed(&mut self, bytes: &[u8]) -> Vec<Osc7501State> {
+    pub(crate) fn feed(&mut self, bytes: &[u8]) -> Vec<Osc7501State> {
         let mut out = Vec::new();
         for &byte in bytes {
             self.state = match self.state {
@@ -267,7 +267,7 @@ mod tests {
         let long = format!("state=done:label={}", "é".repeat(200));
         let mut parser = Osc7501Parser::new();
         let got = parser.feed(&bel(&long));
-        let label = got[0].label.as_deref().unwrap();
+        let label = got.first().expect("report").label.as_deref().unwrap();
         assert_eq!(label.chars().count(), MAX_LABEL_CHARS);
         let got = parser.feed(&bel("state=blocked:label=A\u{0001}B\u{0002}C\u{0003}D"));
         assert_eq!(got, vec![report(Osc7501Kind::Blocked, Some("ABCD"))]);

@@ -492,20 +492,41 @@ pub struct TerminalCell {
     pub foreground: TerminalColor,
     /// Resolved background.
     pub background: TerminalColor,
+    /// Font weight and slant attributes.
+    pub font: TerminalFont,
+    /// Decoration and inverse attributes.
+    pub decor: TerminalDecor,
+    /// Visibility and wide-character layout attributes.
+    pub layout: TerminalCellLayout,
+}
+
+/// Font attributes for one terminal cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalFont {
     /// Bold weight.
     pub bold: bool,
     /// Dim weight.
     pub dim: bool,
     /// Italic style.
     pub italic: bool,
+}
+
+/// Decoration attributes for one terminal cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalDecor {
     /// Any underline style.
     pub underline: bool,
     /// Inverse video.
     pub inverse: bool,
-    /// Hidden text.
-    pub hidden: bool,
     /// Strikeout.
     pub strikeout: bool,
+}
+
+/// Layout attributes for one terminal cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalCellLayout {
+    /// Hidden text.
+    pub hidden: bool,
     /// First cell of a wide character.
     pub wide: bool,
     /// Trailing spacer cell of a wide character.
@@ -554,24 +575,45 @@ pub struct TerminalCursor {
 /// Terminal modes needed by input encoding and painting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TerminalModes {
+    /// Keyboard input modes.
+    pub input: TerminalInputModes,
+    /// Mouse reporting modes.
+    pub mouse: TerminalMouseModes,
+    /// Screen and encoding modes.
+    pub screen: TerminalScreenModes,
+    /// Kitty keyboard protocol progressive flags.
+    pub kitty_keyboard_flags: u8,
+}
+
+/// DEC private keyboard and focus input modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalInputModes {
     /// DECCKM application cursor keys.
     pub application_cursor: bool,
     /// DECSET 2004 bracketed paste.
     pub bracketed_paste: bool,
     /// DECSET 1004 focus in/out reports.
     pub focus_events: bool,
+}
+
+/// DEC private mouse reporting modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalMouseModes {
     /// DECSET 9 / 1000 mouse click reports.
     pub mouse_report_click: bool,
     /// DECSET 1002 mouse drag reports.
     pub mouse_drag: bool,
     /// DECSET 1003 any-motion mouse reports.
     pub mouse_motion: bool,
+}
+
+/// Screen buffer and mouse encoding modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalScreenModes {
     /// DECSET 1006 SGR mouse reports.
     pub sgr_mouse: bool,
     /// Alternate screen buffer active.
     pub alternate_screen: bool,
-    /// Kitty keyboard protocol progressive flags.
-    pub kitty_keyboard_flags: u8,
 }
 
 /// One Kitty graphics placement plus its decoded pixels when available.
@@ -650,16 +692,23 @@ pub struct Osc7501State {
 pub struct TerminalCaps {
     /// Concrete engine kind.
     pub engine: TerminalEngineKind,
+    /// Protocol feature switches.
+    pub features: TerminalFeatureCaps,
+    /// SGR-Pixels (1016) mouse reports supported.
+    pub mouse_sgr_pixels: bool,
+    /// Maximum concurrent sessions.
+    pub max_sessions: usize,
+}
+
+/// Protocol feature switches advertised by a terminal backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalFeatureCaps {
     /// Kitty graphics protocol rendered.
     pub kitty_graphics: bool,
     /// Kitty keyboard protocol state tracked.
     pub kitty_keyboard: bool,
     /// OSC 7501 status parsed for direct panes.
     pub osc7501: bool,
-    /// SGR-Pixels (1016) mouse reports supported.
-    pub mouse_sgr_pixels: bool,
-    /// Maximum concurrent sessions.
-    pub max_sessions: usize,
 }
 
 /// Immutable snapshot of a terminal viewport.
@@ -878,6 +927,13 @@ mod tests {
         assert_eq!(service.trash_list().unwrap_err(), "Trash is unavailable in this service");
         assert_eq!(service.restore("a.md").unwrap_err(), "Trash is unavailable in this service");
         assert!(service.changed_paths().is_empty());
+    }
+
+    /// # Panics
+    /// Panics when terminal defaults answer unexpectedly.
+    #[test]
+    fn terminal_workspace_defaults_stay_unavailable() {
+        let service = Defaults;
         let unavailable = "Terminal support is unavailable in this service";
         assert_eq!(service.terminal_caps().unwrap_err(), unavailable);
         let request = TerminalSpawnRequest::default();
