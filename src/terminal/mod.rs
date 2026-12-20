@@ -367,8 +367,8 @@ mod desktop {
             return Err("KittyBrowser requires the Ghostty engine, which is wired in G3".into());
         }
         let slug = discover::herdr_session_slug(Path::new(&request.vault_root));
-        if let Some((program, args)) = discover::mux_command(request.preset, request.mux, tools, &slug) {
-            return Ok(Launch { program, args });
+        if let Some(mux) = discover::mux_command(request.preset, request.mux, tools, &slug) {
+            return Ok(Launch { program: mux.program, args: mux.args });
         }
         let program = preset_program(request.preset, tools, request.shell.as_deref())?;
         Ok(Launch { program, args: Vec::new() })

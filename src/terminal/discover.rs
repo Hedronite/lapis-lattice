@@ -266,12 +266,20 @@ mod command_env {
 
 /// Resolve the mux command for a preset/mux setting. `None` means use a direct
 /// shell; missing mux binaries degrade cleanly only for the default preset.
+#[derive(Debug)]
+pub struct MuxLaunch {
+    /// Multiplexer executable path.
+    pub program: PathBuf,
+    /// Multiplexer command arguments.
+    pub args: Vec<String>,
+}
+
 pub fn mux_command(
     preset: lapis_desktop::services::TerminalLaunchPreset,
     mux: TerminalMuxKind,
     discoveries: &Discoveries,
     slug: &str,
-) -> Option<(PathBuf, Vec<String>)> {
+) -> Option<MuxLaunch> {
     use lapis_desktop::services::TerminalLaunchPreset as Preset;
     let (bin, attach): (Option<&PathBuf>, bool) = if preset == Preset::DefaultShell {
         let mux_bin = if mux == TerminalMuxKind::Herdr {
@@ -294,7 +302,7 @@ pub fn mux_command(
         (None, false)
     };
     let flag = if attach { "attach" } else { "--session" };
-    bin.map(|path| (path.clone(), vec![flag.to_string(), slug.to_string()]))
+    bin.map(|path| MuxLaunch { program: path.clone(), args: vec![flag.to_string(), slug.to_string()] })
 }
 
 #[cfg(test)]
@@ -491,16 +499,16 @@ mod tests {
         d.zellij = Some(PathBuf::from("/bin/zellij"));
         d.rex = Some(PathBuf::from("/bin/rex"));
         let slug = "lapis-v-12345678";
-        let (program, args) =
-            mux_command(Preset::DefaultShell, TerminalMuxKind::Herdr, &d, slug).expect("herdr");
-        assert_eq!(program, PathBuf::from("/bin/herdr"));
-        assert_eq!(args, vec!["--session".to_string(), slug.to_string()]);
-        assert_eq!(mux_command(Preset::Herdr, TerminalMuxKind::None, &d, slug).expect("herdr").1, args);
+        let launch = mux_command(Preset::DefaultShell, TerminalMuxKind::Herdr, &d, slug).expect("herdr");
+        assert_eq!(launch.program, PathBuf::from("/bin/herdr"));
+        assert_eq!(launch.args, vec!["--session".to_string(), slug.to_string()]);
+        let args = launch.args;
+        assert_eq!(mux_command(Preset::Herdr, TerminalMuxKind::None, &d, slug).expect("herdr").args, args);
         assert_eq!(
-            mux_command(Preset::Zellij, TerminalMuxKind::None, &d, slug).expect("zellij").0,
+            mux_command(Preset::Zellij, TerminalMuxKind::None, &d, slug).expect("zellij").program,
             PathBuf::from("/bin/zellij")
         );
-        assert_eq!(mux_command(Preset::Rex, TerminalMuxKind::None, &d, slug).expect("rex").1[0], "attach");
+        assert_eq!(mux_command(Preset::Rex, TerminalMuxKind::None, &d, slug).expect("rex").args[0], "attach");
         assert!(mux_command(Preset::DefaultShell, TerminalMuxKind::None, &d, slug).is_none());
         assert!(mux_command(Preset::Fish, TerminalMuxKind::Herdr, &d, slug).is_none());
         assert!(mux_command(Preset::KittyBrowser, TerminalMuxKind::Herdr, &d, slug).is_none());

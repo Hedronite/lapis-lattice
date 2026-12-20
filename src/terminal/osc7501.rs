@@ -118,63 +118,52 @@ impl Osc7501Parser {
     }
 }
 
-#[derive(Default)]
-struct ReportFields {
-    kind: Option<Osc7501Kind>,
-    label: Option<String>,
-    title: Option<String>,
-    message: Option<String>,
-}
-
 fn parse_report(body: &[u8]) -> Option<Osc7501State> {
     let text = std::str::from_utf8(body).ok()?;
-    let fields = collect_fields(text);
-    let kind = fields.kind?;
-    let raw = fields.label.or(fields.title).or(fields.message);
-    Some(Osc7501State { kind, label: raw.and_then(|value| sanitize_label(&value)) })
-}
-
-fn collect_fields(text: &str) -> ReportFields {
-    let mut fields = ReportFields::default();
+    let mut kind: Option<Osc7501Kind> = None;
+    let mut label: Option<String> = None;
+    let mut title: Option<String> = None;
+    let mut message: Option<String> = None;
     for field in text.split(':') {
         let Some((key, value)) = field.split_once('=') else { continue };
-        if key.len() <= MAX_KEY_BYTES && !value.is_empty() {
-            apply_field(&mut fields, key, value);
+        if key.len() > MAX_KEY_BYTES || value.is_empty() {
+            continue;
         }
-    }
-    fields
-}
-
-fn apply_field(fields: &mut ReportFields, key: &str, value: &str) {
-    match key {
-        "state" => {
-            fields.kind = match value {
-                "idle" => Some(Osc7501Kind::Idle),
-                "working" => Some(Osc7501Kind::Working),
-                "blocked" => Some(Osc7501Kind::Blocked),
-                "done" => Some(Osc7501Kind::Done),
-                "error" | "failed" => Some(Osc7501Kind::Failed),
-                _ => None,
+        match key {
+            "state" => {
+                kind = match value {
+                    "idle" => Some(Osc7501Kind::Idle),
+                    "working" => Some(Osc7501Kind::Working),
+                    "blocked" => Some(Osc7501Kind::Blocked),
+                    "done" => Some(Osc7501Kind::Done),
+                    "error" | "failed" => Some(Osc7501Kind::Failed),
+                    _ => None,
+                };
             }
+            "label" => label = Some(value.to_string()),
+            "title" => {
+                let bytes = STANDARD.decode(value).or_else(|_| STANDARD_NO_PAD.decode(value));
+                title = Some(match bytes {
+                    Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                    Err(_) => value.to_string(),
+                });
+            }
+            "msg" => {
+                let bytes = STANDARD.decode(value).or_else(|_| STANDARD_NO_PAD.decode(value));
+                message = Some(match bytes {
+                    Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                    Err(_) => value.to_string(),
+                });
+            }
+            _ => {}
         }
-        "label" => fields.label = Some(value.to_string()),
-        "title" => fields.title = Some(decode_text(value)),
-        "msg" => fields.message = Some(decode_text(value)),
-        _ => {}
     }
-}
-
-fn decode_text(value: &str) -> String {
-    let bytes = STANDARD.decode(value).or_else(|_| STANDARD_NO_PAD.decode(value));
-    match bytes {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(_) => value.to_string(),
-    }
-}
-
-fn sanitize_label(text: &str) -> Option<String> {
-    let clean: String = text.chars().filter(|c| !c.is_control()).take(MAX_LABEL_CHARS).collect();
-    (!clean.is_empty()).then_some(clean)
+    let kind = kind?;
+    let label = label.or(title).or(message).and_then(|raw| {
+        let clean: String = raw.chars().filter(|c| !c.is_control()).take(MAX_LABEL_CHARS).collect();
+        (!clean.is_empty()).then_some(clean)
+    });
+    Some(Osc7501State { kind, label })
 }
 
 #[cfg(test)]

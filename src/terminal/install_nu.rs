@@ -216,8 +216,8 @@ fn verify_sha256(path: &Path, expected: &str) -> Result<String, String> {
 /// # Errors
 /// Returns an error when the archive cannot be listed, has unsafe entries, or lacks nu/LICENSE.
 fn validate_archive(path: &Path) -> Result<String, String> {
-    let names = list_tar(path, "-tzf")?;
-    let verbose = list_tar(path, "-tvzf")?;
+    let names = run_tool("tar", &[OsStr::new("-tzf"), path.as_os_str()], "tar -tzf")?;
+    let verbose = run_tool("tar", &[OsStr::new("-tvzf"), path.as_os_str()], "tar -tvzf")?;
     let names: Vec<&str> = names.lines().collect();
     let verbose: Vec<&str> = verbose.lines().collect();
     if names.is_empty() || names.len() != verbose.len() {
@@ -259,12 +259,6 @@ fn validate_archive(path: &Path) -> Result<String, String> {
         return Err("tar archive is missing nu or LICENSE".into());
     }
     Ok(root)
-}
-
-/// # Errors
-/// Returns an error when validation, I/O, or an external command fails.
-fn list_tar(path: &Path, flag: &str) -> Result<String, String> {
-    run_tool("tar", &[OsStr::new(flag), path.as_os_str()], &format!("tar {flag}"))
 }
 
 /// # Errors
