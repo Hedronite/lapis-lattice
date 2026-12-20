@@ -214,3 +214,28 @@ fn paint_callbacks_execute_for_canvas_and_rows(cx: &mut TestAppContext) {
     }
     run(cx);
 }
+
+#[gpui_kit::test]
+fn default_drawer_and_new_tab_requests_use_herdr_mux(cx: &mut TestAppContext) {
+    /// # Panics
+    fn run(cx: &mut TestAppContext) {
+        let fixture = Arc::new(TerminalFixture::new());
+        let handle = setup(cx, &fixture);
+        let _view = open_drawer(handle, cx).expect("drawer view");
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("terminal-drawer-new", cx);
+        });
+        cx.run_until_parked();
+        let calls = fixture.spawn_calls.lock().expect("spawns");
+        assert_eq!(calls.len(), 2);
+        assert!(
+            calls
+                .iter()
+                .all(|r| r.preset == TerminalLaunchPreset::DefaultShell && r.mux == TerminalMuxKind::Herdr),
+            "default drawer launches Herdr mux"
+        );
+    }
+    run(cx);
+}

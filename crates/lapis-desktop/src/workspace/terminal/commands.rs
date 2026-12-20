@@ -31,7 +31,7 @@ const ACTION_DEFS: &[ActionDef] = &[
         detail: "Open a new shell tab in the terminal drawer",
         directive: Directive::Launch {
             preset: TerminalLaunchPreset::DefaultShell,
-            mux: TerminalMuxKind::None,
+            mux: TerminalMuxKind::Herdr,
         },
     },
     ActionDef {
@@ -56,28 +56,19 @@ const ACTION_DEFS: &[ActionDef] = &[
         id: "terminal:herdr",
         label: "Terminal: Attach Herdr",
         detail: "Open a terminal attached to this vault's Herdr session",
-        directive: Directive::Launch {
-            preset: TerminalLaunchPreset::DefaultShell,
-            mux: TerminalMuxKind::Herdr,
-        },
+        directive: Directive::Launch { preset: TerminalLaunchPreset::Herdr, mux: TerminalMuxKind::Herdr },
     },
     ActionDef {
         id: "terminal:zellij",
         label: "Terminal: Attach Zellij",
         detail: "Open a terminal attached to a Zellij session",
-        directive: Directive::Launch {
-            preset: TerminalLaunchPreset::DefaultShell,
-            mux: TerminalMuxKind::Zellij,
-        },
+        directive: Directive::Launch { preset: TerminalLaunchPreset::Zellij, mux: TerminalMuxKind::Zellij },
     },
     ActionDef {
         id: "terminal:rex",
         label: "Terminal: Attach Rex",
         detail: "Open a terminal attached to a Rex session",
-        directive: Directive::Launch {
-            preset: TerminalLaunchPreset::DefaultShell,
-            mux: TerminalMuxKind::Rex,
-        },
+        directive: Directive::Launch { preset: TerminalLaunchPreset::Rex, mux: TerminalMuxKind::Rex },
     },
     ActionDef {
         id: "terminal:kittybrowser",

@@ -420,6 +420,14 @@ fn osc_status_pill_shows_for_direct_pane_and_is_suppressed_for_herdr(cx: &mut Te
         let handle = setup(cx, &fixture);
         let view = open_drawer(handle, cx).expect("drawer view");
         let key = view.read_with(cx, |v, _| v.key);
+        handle
+            .update(cx, |_, _, cx| {
+                view.update(cx, |v, cx| {
+                    v.request.mux = TerminalMuxKind::None;
+                    cx.notify();
+                });
+            })
+            .unwrap();
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.update(|window, cx| {
             window.render_frame(cx);

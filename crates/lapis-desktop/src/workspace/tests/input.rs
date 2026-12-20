@@ -257,3 +257,43 @@ fn mouse_reporting_reports_middle_right_and_navigation_buttons(cx: &mut TestAppC
     }
     run(cx);
 }
+
+#[gpui_kit::test]
+fn bare_ctrl_c_writes_sigint_while_modified_copies_selection(cx: &mut TestAppContext) {
+    /// # Panics
+    fn run(cx: &mut TestAppContext) {
+        let fixture = Arc::new(TerminalFixture::new());
+        fixture.set_snapshot(reporting_snapshot_local());
+        let handle = setup(cx, &fixture);
+        let view = open_drawer(handle, cx).expect("open drawer view");
+        handle.update(cx, |_, window, cx| view.update(cx, |v, cx| v.focus_here(window, cx))).unwrap();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-c", cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(fixture.last_write(), Some(vec![3]), "bare Ctrl+C sends SIGINT");
+        handle
+            .update(cx, |_, _, cx| {
+                view.update(cx, |v, _| {
+                    v.selection =
+                        Some(crate::g2terminal::canvas::TerminalSelection { start: (0, 0), end: (0, 1) });
+                });
+            })
+            .unwrap();
+        for shortcut in ["ctrl-shift-c", "cmd-c"] {
+            cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("zz".into())));
+            visual.update(|window, cx| {
+                window.render_frame(cx);
+                window.press(shortcut, cx);
+            });
+            assert_eq!(
+                cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text())),
+                Some("ab".into()),
+                "{shortcut} copies selection"
+            );
+        }
+    }
+    run(cx);
+}

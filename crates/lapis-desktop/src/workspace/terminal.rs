@@ -75,7 +75,7 @@ impl Workspace {
     pub(super) fn toggle_terminal_drawer(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.terminal.open = !self.terminal.open;
         if self.terminal.open && self.terminal.tabs.is_empty() {
-            self.launch_terminal(TerminalLaunchPreset::DefaultShell, TerminalMuxKind::None, window, cx);
+            self.launch_terminal(TerminalLaunchPreset::DefaultShell, TerminalMuxKind::Herdr, window, cx);
             return;
         }
         self.sync_terminal_visibility(window, cx);
@@ -256,7 +256,7 @@ impl Workspace {
             .bg(theme.background)
             .text_color(theme.bright)
             .text_sm()
-            .child(icon(IconName::Terminal).size(px(13.)).text_color(theme.accent))
+            .child(icon(IconName::SquareTerminal).size(px(13.)).text_color(theme.accent))
             .child("Terminal")
             .into_any_element()
     }
@@ -265,7 +265,7 @@ impl Workspace {
         let theme = cx.omarchy().clone();
         super::chrome::icon_button(
             "toggle-terminal-drawer",
-            IconName::Terminal,
+            IconName::SquareTerminal,
             "Toggle terminal drawer",
             self.terminal.open,
             true,
@@ -396,7 +396,7 @@ impl Workspace {
             .child(icon(IconName::Plus).size(px(11.)))
             .child(crate::g2terminal::drawer::NEW_TERMINAL_LABEL)
             .on_click(cx.listener(|this, _, window, cx| {
-                this.launch_terminal(TerminalLaunchPreset::DefaultShell, TerminalMuxKind::None, window, cx);
+                this.launch_terminal(TerminalLaunchPreset::DefaultShell, TerminalMuxKind::Herdr, window, cx);
             }))
             .into_any_element()
     }

@@ -411,7 +411,7 @@ impl TerminalView {
     pub(crate) fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<'_, Self>) {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
-        if (modifiers.platform || modifiers.control) && matches!(key, "c" | "v") {
+        if (modifiers.platform || (modifiers.control && modifiers.shift)) && matches!(key, "c" | "v") {
             if key == "c" {
                 self.copy_selection(cx);
             } else {

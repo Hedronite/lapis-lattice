@@ -1,13 +1,13 @@
 const ALLOWED_ICONS: &[&str] = &[
-    "Terminal",
+    "SquareTerminal",
     "Cpu",
-    "Download",
+    "ArrowDown",
     "Close",
     "PanelRight",
     "PanelBottom",
     "ChevronDown",
     "Plus",
-    "CircleAlert",
+    "TriangleAlert",
 ];
 
 const SOURCES: &[&str] = &[

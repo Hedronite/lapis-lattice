@@ -75,7 +75,7 @@ impl TerminalView {
                 .bg(theme.accent.opacity(0.16))
                 .text_color(theme.accent)
                 .hover(|s| s.bg(theme.accent.opacity(0.26)))
-                .child(icon(IconName::Download).size(px(12.)))
+                .child(icon(IconName::ArrowDown).size(px(12.)))
                 .child(label)
                 .on_click(cx.listener(|this, _, window, cx| this.install_nu(window, cx)))
                 .into_any_element(),
@@ -142,7 +142,7 @@ impl TerminalView {
                 .border_b_1()
                 .border_color(theme.border)
                 .text_xs()
-                .child(icon(IconName::Terminal).size(px(13.)).text_color(theme.accent))
+                .child(icon(IconName::SquareTerminal).size(px(13.)).text_color(theme.accent))
                 .child(self.engine_pill(theme, cx))
                 .child(div().id(("terminal-launch-badge", self.key)).text_color(theme.secondary).child(
                     format!("{} · {}", preset_label(self.request.preset), mux_label(self.request.mux)),
@@ -171,7 +171,7 @@ impl TerminalView {
             .py_2()
             .bg(theme.danger.opacity(0.12))
             .text_color(theme.danger)
-            .child(icon(IconName::CircleAlert).size(px(14.)))
+            .child(icon(IconName::TriangleAlert).size(px(14.)))
             .child(div().flex_1().child(error.clone()))
             .child(
                 div()

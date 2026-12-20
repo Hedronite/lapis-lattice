@@ -56,12 +56,12 @@ fn palette_launches_presets_muxes_and_kittybrowser(cx: &mut TestAppContext) {
         assert_eq!(
             got,
             [
-                (TerminalLaunchPreset::DefaultShell, TerminalMuxKind::None),
+                (TerminalLaunchPreset::DefaultShell, TerminalMuxKind::Herdr),
                 (TerminalLaunchPreset::Fish, TerminalMuxKind::None),
                 (TerminalLaunchPreset::Nushell, TerminalMuxKind::None),
-                (TerminalLaunchPreset::DefaultShell, TerminalMuxKind::Herdr),
-                (TerminalLaunchPreset::DefaultShell, TerminalMuxKind::Zellij),
-                (TerminalLaunchPreset::DefaultShell, TerminalMuxKind::Rex),
+                (TerminalLaunchPreset::Herdr, TerminalMuxKind::Herdr),
+                (TerminalLaunchPreset::Zellij, TerminalMuxKind::Zellij),
+                (TerminalLaunchPreset::Rex, TerminalMuxKind::Rex),
                 (TerminalLaunchPreset::KittyBrowser, TerminalMuxKind::None),
             ]
         );
