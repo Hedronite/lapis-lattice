@@ -192,16 +192,47 @@ fn install_verified(
     expected_version: &str,
     macos_sign: bool,
 ) -> Result<NuInstallResult, String> {
+    let (stage, staged_nu) = stage_archive(archive, plan, dest)?;
+    let version = finish_staged(&staged_nu, macos_sign, expected_version)?;
+    publish_result(stage.path(), dest, digest, version, macos_sign)
+}
+
+/// Create the destination staging directory and extract the allowlisted files.
+///
+/// # Errors
+/// Returns an error when destination creation, staging, extraction, or chmod fails.
+fn stage_archive(archive: &Path, plan: &ArchivePlan, dest: &Path) -> Result<(TempDirGuard, PathBuf), String> {
     fs::create_dir_all(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
     let stage = TempDirGuard::new_in(dest, ".nu-stage-")?;
     extract_allowlisted(archive, plan, stage.path())?;
     let staged_nu = stage.path().join("nu");
     set_executable(&staged_nu)?;
+    Ok((stage, staged_nu))
+}
+
+/// Optionally sign and always smoke-check the staged binary.
+///
+/// # Errors
+/// Returns an error when signing, verification, or the version smoke fails.
+fn finish_staged(staged_nu: &Path, macos_sign: bool, expected_version: &str) -> Result<String, String> {
     if macos_sign {
-        sign_macos(&staged_nu)?;
+        sign_macos(staged_nu)?;
     }
-    let version = smoke_version(&staged_nu, expected_version)?;
-    let (path, _license) = publish(stage.path(), dest)?;
+    smoke_version(staged_nu, expected_version)
+}
+
+/// Publish the staged files and build the install result.
+///
+/// # Errors
+/// Returns an error when the final renames fail.
+fn publish_result(
+    stage: &Path,
+    dest: &Path,
+    digest: String,
+    version: String,
+    macos_sign: bool,
+) -> Result<NuInstallResult, String> {
+    let (path, _license) = publish(stage, dest)?;
     Ok(NuInstallResult { path: path.display().to_string(), version, sha256: digest, signed: macos_sign })
 }
 

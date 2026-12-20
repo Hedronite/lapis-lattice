@@ -64,14 +64,13 @@ mod desktop_tests {
     /// Panics when the deadline expires before the output arrives.
     fn wait_for_text(manager: &mut TerminalManager, id: TerminalId, needle: &str) -> String {
         let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let text = snapshot_text(manager, id);
-            if text.contains(needle) {
-                return text;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for {needle:?}; snapshot:\n{text}");
+        std::iter::from_fn(|| {
             std::thread::sleep(Duration::from_millis(20));
-        }
+            Some(snapshot_text(manager, id))
+        })
+        .take_while(|_| Instant::now() < deadline)
+        .find(|text| text.contains(needle))
+        .unwrap_or_else(|| panic!("timed out waiting for {needle:?}"))
     }
 
     fn shell_request(root: &str, shell: &str) -> TerminalSpawnRequest {
