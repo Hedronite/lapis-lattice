@@ -193,7 +193,7 @@ impl Workspace {
             tabs = tabs
                 .child(tab.on_click(cx.listener(move |this, _, w, cx| this.open_file(open.clone(), w, cx))));
         }
-        tabs
+        tabs.child(self.terminal_tab(cx))
     }
 
     fn render_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -316,9 +316,10 @@ impl Workspace {
                     cx.notify();
                 })),
             )
+            .child(self.terminal_nav_button(cx))
     }
 
-    fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.omarchy().clone();
         let action = |id: &'static str, glyph: IconName, label: &'static str, hint: String| {
             div()
@@ -514,7 +515,7 @@ impl Render for Workspace {
         } else if !self.tabs.is_empty() || self.panes.paths.len() > 1 {
             content = content.child(self.document_panes(window, cx));
         } else {
-            content = content.child(self.render_welcome(cx));
+            content = content.child(self.render_empty_area(cx));
         }
         let mut center = div().size_full().flex().min_w_0().min_h_0();
         if self.context {
@@ -564,9 +565,14 @@ impl Render for Workspace {
                 this.navigate(true, w, cx);
                 cx.stop_propagation();
             }))
+            .capture_action(cx.listener(|this, _: &ToggleTerminalDrawer, w, cx| {
+                this.toggle_terminal_drawer(w, cx);
+                cx.stop_propagation();
+            }))
             .capture_key_down(cx.listener(|this, e, w, cx| this.key(e, w, cx)))
             .capture_action(cx.listener(|this, _: &gpui_kit::base::input::Paste, w, cx| this.paste(w, cx)))
             .child(workspace_body)
+            .child(self.render_terminal_drawer(cx))
             .child(self.render_status(cx));
         if let Some(notice) = &self.session_notice {
             surface = surface.child(div().p_2().text_sm().text_color(theme.danger).child(notice.clone()));

@@ -205,7 +205,7 @@ impl Workspace {
                 );
             }
             if let Some(index) = index {
-                body = body.child(self.document_view(index, window, cx));
+                body = body.child(self.pane_element(pane, index, window, cx));
             } else {
                 if let Some(error_path) = path.as_ref().filter(|p| self.pane_errors.contains_key(*p)) {
                     body = body.child(

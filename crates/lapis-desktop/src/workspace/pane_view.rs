@@ -19,6 +19,11 @@ pub(super) fn shows_reading_card(kind: FileKind) -> bool {
     kind == FileKind::Markdown
 }
 
+/// Host a promoted terminal entity inside a workspace pane.
+pub(super) fn terminal_pane(view: gpui_kit::Entity<crate::g2terminal::TerminalView>) -> gpui_kit::AnyElement {
+    div().flex_1().min_h_0().min_w_0().child(view).into_any_element()
+}
+
 impl Workspace {
     pub(super) fn document_view(
         &mut self,
