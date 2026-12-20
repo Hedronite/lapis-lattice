@@ -129,7 +129,10 @@ pub(crate) fn install_from_archive(
     }
     let macos = cfg!(target_os = "macos");
     if macos {
-        sign_macos(&staged_nu)?;
+        let sign = [OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-"), staged_nu.as_os_str()];
+        let _ = run_tool("codesign", &sign, "codesign --force --sign -")?;
+        let verify = [OsStr::new("--verify"), OsStr::new("--strict"), staged_nu.as_os_str()];
+        let _ = run_tool("codesign", &verify, "codesign --verify --strict")?;
     }
     let version = smoke_version(&staged_nu)?;
     let bin_dir = dest.join("bin");
@@ -317,16 +320,6 @@ fn run_tool(program: &str, args: &[&OsStr], label: &str) -> Result<String, Strin
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
     Err(format!("{label} failed ({}): {}", output.status, String::from_utf8_lossy(&output.stderr)))
-}
-
-/// # Errors
-/// Returns an error when validation, I/O, or an external command fails.
-fn sign_macos(nu: &Path) -> Result<(), String> {
-    let sign = [OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-"), nu.as_os_str()];
-    run_tool("codesign", &sign, "codesign --force --sign -")?;
-    let verify = [OsStr::new("--verify"), OsStr::new("--strict"), nu.as_os_str()];
-    run_tool("codesign", &verify, "codesign --verify --strict")?;
-    Ok(())
 }
 
 /// # Errors
