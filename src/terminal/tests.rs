@@ -12,6 +12,10 @@ mod desktop_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    fn no_tools() -> discover::Discoveries {
+        discover::Discoveries { fish: None, nu: None, herdr: None, zellij: None, rex: None, kb: None }
+    }
+
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     fn snapshot_text(manager: &mut TerminalManager, id: TerminalId) -> String {
@@ -302,7 +306,7 @@ mod desktop_tests {
     #[test]
     fn resolve_launch_reports_missing_tools_and_ghostty() {
         use std::path::PathBuf;
-        let tools = discover::Discoveries::default();
+        let tools = no_tools();
         let mut request = TerminalSpawnRequest {
             preset: TerminalLaunchPreset::KittyBrowser,
             ..TerminalSpawnRequest::default()
@@ -369,8 +373,12 @@ mod desktop_tests {
     fn resolve_launch_selects_mux_and_direct_shell() {
         use std::path::PathBuf;
         let tools = discover::Discoveries {
+            fish: None,
+            nu: None,
             herdr: Some(PathBuf::from("/bin/herdr")),
-            ..discover::Discoveries::default()
+            zellij: None,
+            rex: None,
+            kb: None,
         };
         let mut request = TerminalSpawnRequest {
             mux: TerminalMuxKind::Herdr,

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use lapis_desktop::services::TerminalMuxKind;
 
 /// Tools discovered for terminal launch and palette actions.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Discoveries {
     /// Fish shell executable.
     pub(crate) fish: Option<PathBuf>,
@@ -293,6 +293,10 @@ pub(crate) fn mux_command(
 mod tests {
     use super::*;
 
+    fn no_tools() -> Discoveries {
+        Discoveries { fish: None, nu: None, herdr: None, zellij: None, rex: None, kb: None }
+    }
+
     /// # Panics
     /// Panics when a test assertion fails.
     fn temp_dir(label: &str) -> PathBuf {
@@ -387,7 +391,7 @@ mod tests {
     /// # Panics
     /// Panics when a test assertion fails.
     fn choose_shell_precedes_fish_nu_shell_then_sh() {
-        let mut d = Discoveries::default();
+        let mut d = no_tools();
         let fish = PathBuf::from("/opt/fish");
         let nu = PathBuf::from("/opt/nu");
         assert_eq!(
@@ -420,7 +424,7 @@ mod tests {
         let root = temp_dir("shell");
         let exe = root.join("myshell");
         write_exe(&exe, "#!/bin/sh\n");
-        let d = Discoveries::default();
+        let d = no_tools();
         assert_eq!(choose_shell(Some(&exe.to_string_lossy()), &d, None).expect("absolute"), exe);
         assert!(choose_shell(Some("relative/shell"), &d, None).expect_err("relative").contains("absolute"));
         assert!(
@@ -496,7 +500,7 @@ mod tests {
     /// Panics when a test assertion fails.
     fn mux_command_maps_presets_and_falls_back_when_missing() {
         use lapis_desktop::services::TerminalLaunchPreset as Preset;
-        let mut d = Discoveries::default();
+        let mut d = no_tools();
         assert!(mux_command(Preset::DefaultShell, TerminalMuxKind::Herdr, &d, "lapis-v-12345678").is_none());
         assert!(mux_command(Preset::Herdr, TerminalMuxKind::None, &d, "s").is_none());
         d.herdr = Some(PathBuf::from("/bin/herdr"));
