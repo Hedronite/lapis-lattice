@@ -411,7 +411,7 @@ impl TerminalView {
     pub(crate) fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<'_, Self>) {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
-        if (modifiers.platform || (modifiers.control && modifiers.shift)) && matches!(key, "c" | "v") {
+        if clipboard_shortcut(key, modifiers) {
             if key == "c" {
                 self.copy_selection(cx);
             } else {
@@ -490,6 +490,11 @@ fn drop_images(images: &mut ImageCache, mut window: Option<&mut Window>, cx: &mu
     for (_, image) in std::mem::take(images) {
         cx.drop_image(image, window.as_deref_mut());
     }
+}
+
+fn clipboard_shortcut(key: &str, modifiers: gpui_kit::Modifiers) -> bool {
+    let leader = modifiers.platform || (modifiers.control && modifiers.shift);
+    leader && matches!(key, "c" | "v")
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
