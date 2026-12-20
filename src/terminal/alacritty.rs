@@ -17,7 +17,7 @@ use lapis_desktop::services::{
     TerminalEngineKind, TerminalModes, TerminalRow, TerminalSnapshot,
 };
 
-use super::engine::{TerminalEngine, alacritty_caps};
+use super::engine::TerminalEngine;
 use super::osc7501::Osc7501Parser;
 
 const DEFAULT_FG: TerminalColor = TerminalColor::new(216, 222, 233);
@@ -227,7 +227,14 @@ impl TerminalEngine for AlacrittyEngine {
     }
 
     fn capabilities(&self) -> TerminalCaps {
-        alacritty_caps(crate::terminal::MAX_TERMINAL_SESSIONS)
+        TerminalCaps {
+            engine: TerminalEngineKind::Alacritty,
+            kitty_graphics: false,
+            kitty_keyboard: true,
+            osc7501: true,
+            mouse_sgr_pixels: false,
+            max_sessions: crate::terminal::MAX_TERMINAL_SESSIONS,
+        }
     }
 
     fn engine_kind(&self) -> TerminalEngineKind {

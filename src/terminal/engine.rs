@@ -34,18 +34,6 @@ pub fn resolve_engine(requested: TerminalEngineKind) -> Result<TerminalEngineKin
     Err("Ghostty engine is not available in this build; use engine = \"auto\" or \"alacritty\"".into())
 }
 
-/// Capabilities of the Alacritty engine.
-pub fn alacritty_caps(max_sessions: usize) -> TerminalCaps {
-    TerminalCaps {
-        engine: TerminalEngineKind::Alacritty,
-        kitty_graphics: false,
-        kitty_keyboard: true,
-        osc7501: true,
-        mouse_sgr_pixels: false,
-        max_sessions,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,10 +52,11 @@ mod tests {
     /// Panics only when a test or invariant assertion fails.
     #[test]
     fn alacritty_caps_report_text_engine() {
-        let caps = alacritty_caps(16);
+        use crate::terminal::alacritty::AlacrittyEngine;
+        let caps = AlacrittyEngine::new(2, 2, 1).capabilities();
         assert_eq!(caps.engine, TerminalEngineKind::Alacritty);
         assert!(!caps.kitty_graphics);
         assert!(caps.osc7501);
-        assert_eq!(caps.max_sessions, 16);
+        assert_eq!(caps.max_sessions, crate::terminal::MAX_TERMINAL_SESSIONS);
     }
 }
