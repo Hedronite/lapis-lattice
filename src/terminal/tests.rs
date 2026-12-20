@@ -170,15 +170,14 @@ mod desktop_tests {
         let script = script(
             &root,
             "da1.sh",
-            "#!/bin/sh\nstty raw -echo\nprintf '\\033[c'\nresp=$(dd bs=1 count=5 2>/dev/null)\nprintf 'reply:'\nprintf '%s' \"$resp\" | od -An -tx1\n",
+            "#!/bin/sh\nstty raw -echo\nprintf '\\033[c'\nresp=$(dd bs=1 count=5 2>/dev/null)\nprintf 'reply:'\nprintf '%s' \"$resp\" | od -An -tx1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]'\nprintf '\\n'\n",
         );
         let mut manager = TerminalManager::new();
         let mut request = shell_request("", &script.to_string_lossy());
         request.mux = TerminalMuxKind::None;
         let id = manager.spawn(&request).expect("spawn script");
-        let text = wait_for_text(&mut manager, id, "reply:");
-        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
-        assert!(compact.contains("reply:1b5b3f3663"), "DA1 reply hex reached child: {text}");
+        let text = wait_for_text(&mut manager, id, "reply:1b5b3f3663");
+        assert!(text.contains("reply:1b5b3f3663"), "DA1 reply hex reached child: {text}");
         manager.close(id).expect("close");
         std::fs::remove_dir_all(root).expect("cleanup");
     }
