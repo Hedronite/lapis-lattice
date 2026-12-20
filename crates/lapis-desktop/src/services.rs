@@ -265,6 +265,72 @@ pub trait WorkspaceServices: Send + Sync {
     fn changed_paths(&self) -> Vec<String> {
         vec![]
     }
+
+    /// Capabilities of the host terminal backend active for this service.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when terminal support is unavailable in this service.
+    fn terminal_caps(&self) -> Result<TerminalCaps, String> {
+        Err("Terminal support is unavailable in this service".into())
+    }
+    /// Spawn one PTY-backed terminal session. Blocking: call off the paint thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when terminal support is unavailable, the session cap is
+    /// reached, the requested executable is missing, or the PTY cannot start.
+    fn terminal_spawn(&self, _req: &TerminalSpawnRequest) -> Result<TerminalId, String> {
+        Err("Terminal support is unavailable in this service".into())
+    }
+    /// Write bytes to a live terminal session's PTY input.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session is missing or its PTY rejects the write.
+    fn terminal_write(&self, _id: TerminalId, _bytes: &[u8]) -> Result<(), String> {
+        Err("Terminal support is unavailable in this service".into())
+    }
+    /// Resize a live terminal session and report its cell pixel metrics.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session is missing or the PTY resize fails.
+    fn terminal_resize(
+        &self,
+        _id: TerminalId,
+        _cols: u16,
+        _rows: u16,
+        _cell_w_px: u16,
+        _cell_h_px: u16,
+    ) -> Result<(), String> {
+        Err("Terminal support is unavailable in this service".into())
+    }
+    /// Capture one immutable terminal snapshot for the requested session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session is missing or its engine lock fails.
+    fn terminal_snapshot(&self, _id: TerminalId) -> Result<TerminalSnapshot, String> {
+        Err("Terminal support is unavailable in this service".into())
+    }
+    /// Close a terminal session and tear down its process group.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the session is missing or cannot be removed cleanly.
+    fn terminal_close(&self, _id: TerminalId) -> Result<(), String> {
+        Err("Terminal support is unavailable in this service".into())
+    }
+    /// Explicitly install the pinned Nushell 0.118.0 (MIT) binary on user action.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the platform is unsupported, the download or
+    /// checksum fails, the archive is unsafe, or signing/verification fails.
+    fn terminal_install_nu(&self) -> Result<NuInstallResult, String> {
+        Err("Terminal support is unavailable in this service".into())
+    }
 }
 
 /// Image container format understood by the bounded host decoder.
@@ -329,6 +395,359 @@ pub struct PdfPage {
     pub info: PdfPageInfo,
     pub bgra: Vec<u8>,
     pub revision: String,
+}
+
+// ---------------------------------------------------------------- terminal
+
+/// Monotonic identifier for one PTY terminal session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TerminalId(pub u64);
+
+/// Terminal backend requested by config or selected by the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum TerminalEngineKind {
+    /// Prefer Ghostty when present, otherwise Alacritty.
+    #[default]
+    Auto,
+    /// Full Ghostty VT engine with Kitty graphics.
+    Ghostty,
+    /// Pure-Rust text engine.
+    Alacritty,
+}
+
+/// Multiplexer chosen for a new default terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum TerminalMuxKind {
+    /// Attach or create a vault-scoped Herdr session.
+    Herdr,
+    /// Spawn the direct shell without a multiplexer.
+    #[default]
+    None,
+    /// Attach or create a Zellij session.
+    Zellij,
+    /// Attach or create a Rex session.
+    Rex,
+}
+
+/// Launch intent for a new terminal session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum TerminalLaunchPreset {
+    /// Configured default mux or shell order.
+    #[default]
+    DefaultShell,
+    /// Direct fish shell.
+    Fish,
+    /// Direct Nushell.
+    Nushell,
+    /// Direct vault-scoped Herdr session.
+    Herdr,
+    /// Direct Zellij session.
+    Zellij,
+    /// Direct Rex session.
+    Rex,
+    /// KittyBrowser (`kb`), requiring Ghostty and `kb`.
+    KittyBrowser,
+}
+
+/// Layer around terminal text for a Kitty graphics placement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum TerminalGraphicLayer {
+    /// Below cell backgrounds.
+    BelowCellBackground,
+    /// Below text, above cell backgrounds.
+    #[default]
+    BelowText,
+    /// Above text.
+    AboveText,
+}
+
+/// Straight sRGB terminal color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct TerminalColor {
+    /// Red channel.
+    pub r: u8,
+    /// Green channel.
+    pub g: u8,
+    /// Blue channel.
+    pub b: u8,
+}
+
+impl TerminalColor {
+    /// Construct an RGB color.
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+}
+
+/// One terminal grid cell with resolved colors and style attributes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalCell {
+    /// Cell text, including any combining marks.
+    pub text: String,
+    /// Resolved foreground.
+    pub foreground: TerminalColor,
+    /// Resolved background.
+    pub background: TerminalColor,
+    /// Bold weight.
+    pub bold: bool,
+    /// Dim weight.
+    pub dim: bool,
+    /// Italic style.
+    pub italic: bool,
+    /// Any underline style.
+    pub underline: bool,
+    /// Inverse video.
+    pub inverse: bool,
+    /// Hidden text.
+    pub hidden: bool,
+    /// Strikeout.
+    pub strikeout: bool,
+    /// First cell of a wide character.
+    pub wide: bool,
+    /// Trailing spacer cell of a wide character.
+    pub wide_spacer: bool,
+}
+
+/// One row of terminal grid cells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalRow {
+    /// Cells left to right.
+    pub cells: Vec<TerminalCell>,
+    /// Row wrapped onto the next row.
+    pub wrapped: bool,
+}
+
+/// Cursor shape exposed to the renderer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum TerminalCursorShape {
+    /// Filled block cursor.
+    #[default]
+    Block,
+    /// Underline cursor.
+    Underline,
+    /// Vertical bar cursor.
+    Beam,
+    /// Hollow block cursor.
+    HollowBlock,
+    /// Hidden cursor.
+    Hidden,
+}
+
+/// Cursor position and visibility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalCursor {
+    /// Zero-based column within the viewport.
+    pub col: u16,
+    /// Zero-based row within the viewport.
+    pub row: u16,
+    /// Whether the cursor is drawn.
+    pub visible: bool,
+    /// Cursor shape.
+    pub shape: TerminalCursorShape,
+}
+
+/// Terminal modes needed by input encoding and painting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalModes {
+    /// DECCKM application cursor keys.
+    pub application_cursor: bool,
+    /// DECSET 2004 bracketed paste.
+    pub bracketed_paste: bool,
+    /// DECSET 1004 focus in/out reports.
+    pub focus_events: bool,
+    /// DECSET 9 / 1000 mouse click reports.
+    pub mouse_report_click: bool,
+    /// DECSET 1002 mouse drag reports.
+    pub mouse_drag: bool,
+    /// DECSET 1003 any-motion mouse reports.
+    pub mouse_motion: bool,
+    /// DECSET 1006 SGR mouse reports.
+    pub sgr_mouse: bool,
+    /// Alternate screen buffer active.
+    pub alternate_screen: bool,
+    /// Kitty keyboard protocol progressive flags.
+    pub kitty_keyboard_flags: u8,
+}
+
+/// One Kitty graphics placement plus its decoded pixels when available.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalGraphic {
+    /// Image id in the engine's Kitty graphics storage.
+    pub image_id: u32,
+    /// Placement id within the image.
+    pub placement_id: u32,
+    /// Paint layer relative to text.
+    pub layer: TerminalGraphicLayer,
+    /// Z-index within the layer.
+    pub z_index: i32,
+    /// Top-left viewport column.
+    pub viewport_col: i32,
+    /// Top-left viewport row; negative when scrolled above.
+    pub viewport_row: i32,
+    /// Grid columns occupied.
+    pub grid_cols: u32,
+    /// Grid rows occupied.
+    pub grid_rows: u32,
+    /// Pixel offset from the left edge of the cell.
+    pub cell_offset_x: u32,
+    /// Pixel offset from the top edge of the cell.
+    pub cell_offset_y: u32,
+    /// Rendered pixel width.
+    pub pixel_width: u32,
+    /// Rendered pixel height.
+    pub pixel_height: u32,
+    /// Source rectangle left edge in image pixels.
+    pub source_x: u32,
+    /// Source rectangle top edge in image pixels.
+    pub source_y: u32,
+    /// Source rectangle width in image pixels.
+    pub source_width: u32,
+    /// Source rectangle height in image pixels.
+    pub source_height: u32,
+    /// Full image width in pixels.
+    pub width: u32,
+    /// Full image height in pixels.
+    pub height: u32,
+    /// Pixels generation key for texture caching.
+    pub generation: u64,
+    /// Straight-alpha BGRA pixels, `width * height * 4` bytes.
+    pub bgra: Vec<u8>,
+}
+
+/// Program status protocol state from OSC 7501.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum Osc7501Kind {
+    /// At rest.
+    #[default]
+    Idle,
+    /// Running.
+    Working,
+    /// Waiting on the user.
+    Blocked,
+    /// Finished work the user has not seen.
+    Done,
+    /// Failed.
+    Failed,
+}
+
+/// Last valid OSC 7501 report for a terminal pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Osc7501State {
+    /// Reported program state.
+    pub kind: Osc7501Kind,
+    /// Optional sanitized short label.
+    pub label: Option<String>,
+}
+
+/// Backend capabilities used by the UI and launcher.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalCaps {
+    /// Concrete engine kind.
+    pub engine: TerminalEngineKind,
+    /// Kitty graphics protocol rendered.
+    pub kitty_graphics: bool,
+    /// Kitty keyboard protocol state tracked.
+    pub kitty_keyboard: bool,
+    /// OSC 7501 status parsed for direct panes.
+    pub osc7501: bool,
+    /// SGR-Pixels (1016) mouse reports supported.
+    pub mouse_sgr_pixels: bool,
+    /// Maximum concurrent sessions.
+    pub max_sessions: usize,
+}
+
+/// Immutable snapshot of a terminal viewport.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalSnapshot {
+    /// Session id.
+    pub id: TerminalId,
+    /// Monotonic snapshot revision.
+    pub revision: u64,
+    /// Concrete engine kind.
+    pub engine: TerminalEngineKind,
+    /// Grid columns.
+    pub cols: u16,
+    /// Viewport rows.
+    pub rows: u16,
+    /// Viewport lines, top to bottom.
+    pub lines: Vec<TerminalRow>,
+    /// Cursor.
+    pub cursor: TerminalCursor,
+    /// Default foreground.
+    pub default_foreground: TerminalColor,
+    /// Default background.
+    pub default_background: TerminalColor,
+    /// Resolved 256-color palette.
+    pub palette: Vec<TerminalColor>,
+    /// Input and screen modes.
+    pub modes: TerminalModes,
+    /// Latest OSC 7501 report, when any.
+    pub osc7501: Option<Osc7501State>,
+    /// Kitty graphics placements, when the engine supports them.
+    pub graphics: Vec<TerminalGraphic>,
+    /// Scrollback lines retained above the viewport.
+    pub scrollback_lines: usize,
+}
+
+/// Request to spawn one PTY terminal session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalSpawnRequest {
+    /// Vault root used as working directory and mux session identity.
+    pub vault_root: String,
+    /// Launch preset selected by the UI or palette.
+    pub preset: TerminalLaunchPreset,
+    /// Requested engine kind.
+    pub engine: TerminalEngineKind,
+    /// Requested multiplexer kind.
+    pub mux: TerminalMuxKind,
+    /// Optional shell override from `[terminal] shell`.
+    pub shell: Option<String>,
+    /// Grid columns.
+    pub cols: u16,
+    /// Grid rows.
+    pub rows: u16,
+    /// Cell width in pixels.
+    pub cell_width_px: u16,
+    /// Cell height in pixels.
+    pub cell_height_px: u16,
+    /// Scrollback line limit.
+    pub scrollback: usize,
+}
+
+impl Default for TerminalSpawnRequest {
+    fn default() -> Self {
+        Self {
+            vault_root: String::new(),
+            preset: TerminalLaunchPreset::DefaultShell,
+            engine: TerminalEngineKind::Auto,
+            mux: TerminalMuxKind::None,
+            shell: None,
+            cols: 80,
+            rows: 24,
+            cell_width_px: 10,
+            cell_height_px: 20,
+            scrollback: 5_000,
+        }
+    }
+}
+
+/// Result of an explicit lazy Nushell install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NuInstallResult {
+    /// Installed executable path.
+    pub path: String,
+    /// `nu --version` smoke output.
+    pub version: String,
+    /// Verified archive SHA-256.
+    pub sha256: String,
+    /// Whether macOS ad-hoc signing was applied.
+    pub signed: bool,
 }
 
 #[cfg(test)]
@@ -459,6 +878,21 @@ mod tests {
         assert_eq!(service.trash_list().unwrap_err(), "Trash is unavailable in this service");
         assert_eq!(service.restore("a.md").unwrap_err(), "Trash is unavailable in this service");
         assert!(service.changed_paths().is_empty());
+        let unavailable = "Terminal support is unavailable in this service";
+        assert_eq!(service.terminal_caps().unwrap_err(), unavailable);
+        let request = TerminalSpawnRequest::default();
+        let id = TerminalId(1);
+        assert_eq!(service.terminal_spawn(&request).unwrap_err(), unavailable);
+        assert_eq!(service.terminal_write(id, b"x").unwrap_err(), unavailable);
+        assert_eq!(service.terminal_resize(id, 80, 24, 8, 16).unwrap_err(), unavailable);
+        assert_eq!(service.terminal_snapshot(id).unwrap_err(), unavailable);
+        assert_eq!(service.terminal_close(id).unwrap_err(), unavailable);
+        assert_eq!(service.terminal_install_nu().unwrap_err(), unavailable);
+        assert_eq!(TerminalColor::new(1, 2, 3), TerminalColor { r: 1, g: 2, b: 3 });
+        assert_eq!(TerminalId(1).0, 1);
+        assert_eq!(TerminalLaunchPreset::default(), TerminalLaunchPreset::DefaultShell);
+        assert_eq!(TerminalMuxKind::default(), TerminalMuxKind::None);
+        assert_eq!(TerminalEngineKind::default(), TerminalEngineKind::Auto);
     }
 
     /// # Panics

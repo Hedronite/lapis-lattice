@@ -23,18 +23,29 @@ default = []
 # GPUI desktop shell. Off by default: `lapis desktop` then reports it is not built in.
 desktop = [
     "lapis-desktop/gpui",
+    "dep:alacritty_terminal",
+    "dep:libloading",
     "dep:pdfium-render",
+    "dep:portable-pty",
     "dep:image",
     "dep:resvg",
     "dep:usvg",
     "dep:tiny-skia",
 ]
+# Static libghostty-vt support (G3a). Off by default; `desktop` owns the terminal.
+terminal-ghostty = ["desktop"]
 # Page-spanned PDF trees, eval harness, and MCP tools. Off by default.
 # MCP tools also need LAPIS_TOME=1 at runtime. `lapis tome` needs this feature.
 tome = ["dep:tome-tree", "dep:tome-eval"]
 
 [dependencies]
 pdfium-render = { version = "=0.9.4", optional = true, default-features = false, features = ["pdfium_7881"] }
+alacritty_terminal = { version = "=0.26.0", optional = true, default-features = false }
+libloading = { version = "=0.8.9", optional = true }
+portable-pty = { version = "=0.9.0", optional = true }
+# Lazy nu installer: archive sha256 and gzip/tar parsing from crates already in Cargo.lock.
+flate2 = "1"
+sha2 = "0.10"
 base64 = "0.22"
 lapis-desktop = { path = "crates/lapis-desktop" }
 lapis-lattice = { path = "crates/lapis-lattice", version = "0.7.0" }

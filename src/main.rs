@@ -40,6 +40,8 @@ mod stale;
 mod tasks;
 mod taxonomy;
 mod templates;
+mod terminal;
+mod terminal_args;
 mod tome_args;
 #[cfg(feature = "tome")]
 mod tome_cmd;
@@ -76,6 +78,9 @@ fn elapsed_ms() -> f64 {
 #[tokio::main]
 async fn main() -> ExitCode {
     let _ = START.set(std::time::Instant::now());
+    if let Some(code) = terminal_args::run_from_env() {
+        return ExitCode::from(code);
+    }
     // clap exits 2 on usage errors by default; SPEC reserves 2 for "lattice
     // down", so route usage errors through our own code (1).
     let cli = match Cli::try_parse() {

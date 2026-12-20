@@ -774,6 +774,40 @@ impl WorkspaceServices for Service {
         drained.dedup();
         drained
     }
+    fn terminal_caps(&self) -> Result<lapis_desktop::services::TerminalCaps, String> {
+        crate::terminal::caps_for_setting(self.ctx.cfg.terminal.engine.into())
+    }
+    fn terminal_spawn(
+        &self,
+        req: &lapis_desktop::services::TerminalSpawnRequest,
+    ) -> Result<lapis_desktop::services::TerminalId, String> {
+        crate::terminal::with_manager(|manager| manager.spawn(req))
+    }
+    fn terminal_write(&self, id: lapis_desktop::services::TerminalId, bytes: &[u8]) -> Result<(), String> {
+        crate::terminal::with_manager(|manager| manager.write(id, bytes))
+    }
+    fn terminal_resize(
+        &self,
+        id: lapis_desktop::services::TerminalId,
+        cols: u16,
+        rows: u16,
+        cell_w_px: u16,
+        cell_h_px: u16,
+    ) -> Result<(), String> {
+        crate::terminal::with_manager(|manager| manager.resize(id, cols, rows, cell_w_px, cell_h_px))
+    }
+    fn terminal_snapshot(
+        &self,
+        id: lapis_desktop::services::TerminalId,
+    ) -> Result<lapis_desktop::services::TerminalSnapshot, String> {
+        crate::terminal::with_manager(|manager| manager.snapshot(id))
+    }
+    fn terminal_close(&self, id: lapis_desktop::services::TerminalId) -> Result<(), String> {
+        crate::terminal::with_manager(|manager| manager.close(id))
+    }
+    fn terminal_install_nu(&self) -> Result<lapis_desktop::services::NuInstallResult, String> {
+        crate::terminal::install_nu::install_nu(&crate::terminal::install_nu::NuInstallOptions::default())
+    }
 }
 
 impl Service {

@@ -38,6 +38,9 @@ pub struct Config {
     /// `[phantom]`: optional configured `phantom-fractal` path for the desktop.
     #[serde(default)]
     pub(crate) phantom: PhantomConfig,
+    /// `[terminal]`: embedded terminal engine, multiplexer, shell, and scrollback.
+    #[serde(default)]
+    pub terminal: TerminalConfig,
 }
 
 /// `[phantom] binary`: an absolute path to `phantom-fractal`. Invalid or
@@ -47,6 +50,144 @@ pub(crate) struct PhantomConfig {
     /// Configured binary path; `None` leaves discovery to the environment/PATH.
     #[serde(default)]
     pub(crate) binary: Option<String>,
+}
+
+/// `[terminal]`: embedded terminal engine, multiplexer, shell, and scrollback.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TerminalConfig {
+    /// Engine preference: `auto` (default), `ghostty`, or `alacritty`.
+    #[serde(default)]
+    pub engine: TerminalEngineSetting,
+    /// Multiplexer default: `herdr` (default), `none`, `zellij`, or `rex`.
+    #[serde(default)]
+    pub mux: TerminalMuxSetting,
+    /// Direct shell: unset/`auto`, `fish`, `nu`, or an absolute executable path.
+    #[serde(default, deserialize_with = "deserialize_terminal_shell")]
+    pub shell: Option<String>,
+    /// Scrollback lines retained per terminal (default 5000, clamped 100..=50000).
+    #[serde(default = "default_terminal_scrollback", deserialize_with = "deserialize_terminal_scrollback")]
+    pub scrollback: usize,
+}
+
+/// `[terminal] engine` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalEngineSetting {
+    /// Prefer Ghostty when linked, otherwise Alacritty.
+    #[default]
+    Auto,
+    /// Require the Ghostty engine.
+    Ghostty,
+    /// Pure-Rust Alacritty engine.
+    Alacritty,
+}
+
+/// `[terminal] mux` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TerminalMuxSetting {
+    /// Attach or create a vault-scoped Herdr session.
+    #[default]
+    Herdr,
+    /// No multiplexer.
+    None,
+    /// Zellij session.
+    Zellij,
+    /// Rex session.
+    Rex,
+}
+
+impl Default for TerminalConfig {
+    fn default() -> Self {
+        Self {
+            engine: TerminalEngineSetting::Auto,
+            mux: TerminalMuxSetting::Herdr,
+            shell: None,
+            scrollback: default_terminal_scrollback(),
+        }
+    }
+}
+
+impl TerminalConfig {
+    /// Scrollback clamped to the supported `100..=50_000` window.
+    pub fn scrollback(&self) -> usize {
+        self.scrollback.clamp(100, 50_000)
+    }
+}
+
+impl From<TerminalEngineSetting> for lapis_desktop::services::TerminalEngineKind {
+    fn from(value: TerminalEngineSetting) -> Self {
+        match value {
+            TerminalEngineSetting::Auto => Self::Auto,
+            TerminalEngineSetting::Ghostty => Self::Ghostty,
+            TerminalEngineSetting::Alacritty => Self::Alacritty,
+        }
+    }
+}
+
+impl From<TerminalMuxSetting> for lapis_desktop::services::TerminalMuxKind {
+    fn from(value: TerminalMuxSetting) -> Self {
+        match value {
+            TerminalMuxSetting::Herdr => Self::Herdr,
+            TerminalMuxSetting::None => Self::None,
+            TerminalMuxSetting::Zellij => Self::Zellij,
+            TerminalMuxSetting::Rex => Self::Rex,
+        }
+    }
+}
+
+/// Smallest accepted scrollback line count.
+pub const MIN_TERMINAL_SCROLLBACK: usize = 100;
+/// Largest accepted scrollback line count.
+pub const MAX_TERMINAL_SCROLLBACK: usize = 50_000;
+
+fn default_terminal_scrollback() -> usize {
+    5_000
+}
+
+/// Helper documentation.
+///
+/// # Errors
+/// Returns an error when validation, I/O, or a child command fails.
+fn deserialize_terminal_scrollback<'de, D>(deserializer: D) -> std::result::Result<usize, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = usize::deserialize(deserializer)?;
+    Ok(value.clamp(MIN_TERMINAL_SCROLLBACK, MAX_TERMINAL_SCROLLBACK))
+}
+
+/// Helper documentation.
+///
+/// # Errors
+/// Returns an error when validation, I/O, or a child command fails.
+fn deserialize_terminal_shell<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    if let Some(shell) = &value {
+        validate_terminal_shell(shell).map_err(serde::de::Error::custom)?;
+    }
+    Ok(value)
+}
+
+/// Helper documentation.
+///
+/// # Errors
+/// Returns an error when validation, I/O, or a child command fails.
+fn validate_terminal_shell(shell: &str) -> std::result::Result<(), String> {
+    if matches!(shell, "auto" | "fish" | "nu") {
+        return Ok(());
+    }
+    let path = Path::new(shell);
+    if shell.is_empty() || shell.contains('\0') || !path.is_absolute() {
+        return Err(format!(
+            "terminal.shell must be \"auto\", \"fish\", \"nu\", or an absolute executable path (got {shell:?})"
+        ));
+    }
+    Ok(())
 }
 
 /// `[embedder]`: who turns chunks into vectors for the embedded index.
@@ -685,5 +826,89 @@ mod tests {
         let home = std::env::home_dir().unwrap();
         assert_eq!(expand_tilde("~/x"), home.join("x"));
         assert_eq!(expand_tilde("/a/~/b"), PathBuf::from("/a/~/b"));
+    }
+
+    /// Helper documentation.
+    ///
+    /// # Panics
+    /// Panics only when a test or invariant assertion fails.
+    #[test]
+    fn terminal_config_defaults_and_explicit_values_round_trip() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.terminal, TerminalConfig::default());
+        assert_eq!(c.terminal.engine, TerminalEngineSetting::Auto);
+        assert_eq!(c.terminal.mux, TerminalMuxSetting::Herdr);
+        assert_eq!(c.terminal.shell, None);
+        assert_eq!(c.terminal.scrollback, 5_000);
+        assert_eq!(c.terminal.scrollback(), 5_000);
+        let c: Config = toml::from_str(
+            "[terminal]\nengine = \"ghostty\"\nmux = \"zellij\"\nshell = \"nu\"\nscrollback = 12000\n",
+        )
+        .unwrap();
+        assert_eq!(c.terminal.engine, TerminalEngineSetting::Ghostty);
+        assert_eq!(c.terminal.mux, TerminalMuxSetting::Zellij);
+        assert_eq!(c.terminal.shell.as_deref(), Some("nu"));
+        assert_eq!(c.terminal.scrollback, 12_000);
+        let c: Config = toml::from_str("[terminal]\nengine = \"alacritty\"\nmux = \"none\"\n").unwrap();
+        assert_eq!(c.terminal.engine, TerminalEngineSetting::Alacritty);
+        assert_eq!(c.terminal.mux, TerminalMuxSetting::None);
+        assert_eq!(
+            lapis_desktop::services::TerminalEngineKind::from(c.terminal.engine),
+            lapis_desktop::services::TerminalEngineKind::Alacritty
+        );
+        assert_eq!(
+            lapis_desktop::services::TerminalMuxKind::from(c.terminal.mux),
+            lapis_desktop::services::TerminalMuxKind::None
+        );
+        assert_eq!(
+            lapis_desktop::services::TerminalEngineKind::from(TerminalEngineSetting::Auto),
+            lapis_desktop::services::TerminalEngineKind::Auto
+        );
+        assert_eq!(
+            lapis_desktop::services::TerminalEngineKind::from(TerminalEngineSetting::Ghostty),
+            lapis_desktop::services::TerminalEngineKind::Ghostty
+        );
+        assert_eq!(
+            lapis_desktop::services::TerminalMuxKind::from(TerminalMuxSetting::Herdr),
+            lapis_desktop::services::TerminalMuxKind::Herdr
+        );
+        assert_eq!(
+            lapis_desktop::services::TerminalMuxKind::from(TerminalMuxSetting::Zellij),
+            lapis_desktop::services::TerminalMuxKind::Zellij
+        );
+        assert_eq!(
+            lapis_desktop::services::TerminalMuxKind::from(TerminalMuxSetting::Rex),
+            lapis_desktop::services::TerminalMuxKind::Rex
+        );
+    }
+
+    /// Helper documentation.
+    ///
+    /// # Panics
+    /// Panics only when a test or invariant assertion fails.
+    #[test]
+    fn terminal_scrollback_and_shell_are_validated_and_clamped() {
+        let low: Config = toml::from_str("[terminal]\nscrollback = 1\n").unwrap();
+        assert_eq!(low.terminal.scrollback, 100);
+        let high: Config = toml::from_str("[terminal]\nscrollback = 999999\n").unwrap();
+        assert_eq!(high.terminal.scrollback, 50_000);
+        let mut manual = TerminalConfig::default();
+        manual.scrollback = 1;
+        assert_eq!(manual.scrollback(), 100);
+        manual.scrollback = 999_999;
+        assert_eq!(manual.scrollback(), 50_000);
+        for shell in ["auto", "fish", "nu", "/opt/homebrew/bin/fish"] {
+            let c: Config = toml::from_str(&format!("[terminal]\nshell = \"{shell}\"\n")).unwrap();
+            assert_eq!(c.terminal.shell.as_deref(), Some(shell));
+        }
+        for bad in ["", "sh", "./fish", "relative/nu"] {
+            assert!(
+                toml::from_str::<Config>(&format!("[terminal]\nshell = \"{bad}\"\n")).is_err(),
+                "shell {bad:?} must be rejected"
+            );
+        }
+        assert!(toml::from_str::<Config>("[terminal]\nengine = \"bogus\"\n").is_err());
+        assert!(toml::from_str::<Config>("[terminal]\nmux = \"tmux\"\n").is_err());
+        assert!(toml::from_str::<Config>("[terminal]\nscrollback = \"many\"\n").is_err());
     }
 }
