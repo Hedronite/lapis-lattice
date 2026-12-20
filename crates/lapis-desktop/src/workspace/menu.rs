@@ -74,6 +74,21 @@ impl Action {
     }
 }
 
+/// Look up a built-in menu action by entry id.
+pub(super) fn action_by_id(id: &str) -> Option<Action> {
+    Action::ALL.iter().copied().find(|action| action.id() == id)
+}
+
+/// Entries shown for the Commands menu, including terminal actions.
+pub(super) fn command_entries() -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Action::ALL
+        .iter()
+        .map(|a| Entry { label: a.label().into(), detail: a.detail().into(), id: a.id() })
+        .collect();
+    entries.extend(super::palette::terminal_command_entries());
+    entries
+}
+
 /// What the input and Enter mean while the menu is open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -210,10 +225,7 @@ impl Workspace {
         };
         match &kind {
             Kind::Commands => {
-                menu.entries = Action::ALL
-                    .iter()
-                    .map(|a| Entry { label: a.label().into(), detail: a.detail().into(), id: a.id() })
-                    .collect();
+                menu.entries = command_entries();
             }
             Kind::Properties => {
                 menu.entries = self
@@ -436,8 +448,7 @@ impl Workspace {
             }
             Kind::Commands => {
                 let Some(entry) = chosen else { return };
-                let Some(action) = Action::ALL.iter().copied().find(|a| a.id() == entry.id) else { return };
-                self.run_action(action, window, cx);
+                self.run_command_entry(&entry, window, cx);
             }
             Kind::Templates => {
                 let Some(entry) = chosen else { return };

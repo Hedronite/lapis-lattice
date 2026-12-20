@@ -69,6 +69,11 @@ impl Lanes {
     }
 }
 
+/// Terminal command rows appended to the command palette list.
+pub(super) fn terminal_command_entries() -> Vec<super::menu::Entry> {
+    super::terminal::action_entries()
+}
+
 impl Workspace {
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.command = None;

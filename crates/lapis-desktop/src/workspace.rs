@@ -5,6 +5,9 @@ mod chrome;
 mod command;
 mod context;
 mod document;
+#[cfg(all(test, feature = "gui-tests"))]
+#[path = "workspace/tests/terminal.rs"]
+mod g2terminal_tests;
 mod graph;
 mod history;
 #[cfg(test)]
@@ -18,6 +21,7 @@ mod panes;
 mod render;
 mod session;
 mod sidebar;
+mod terminal;
 #[cfg(all(test, feature = "gui-tests"))]
 mod tests;
 mod tree;
@@ -33,7 +37,7 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
-gpui_kit::actions!(lapis_workspace, [NavigateBack, NavigateForward]);
+gpui_kit::actions!(lapis_workspace, [NavigateBack, NavigateForward, ToggleTerminalDrawer]);
 
 fn init_workspace(cx: &mut App) {
     let (back, forward) =
@@ -41,6 +45,8 @@ fn init_workspace(cx: &mut App) {
     cx.bind_keys([
         gpui_kit::KeyBinding::new(back, NavigateBack, Some("LapisWorkspace")),
         gpui_kit::KeyBinding::new(forward, NavigateForward, Some("LapisWorkspace")),
+        gpui_kit::KeyBinding::new("cmd-j", ToggleTerminalDrawer, Some("LapisWorkspace")),
+        gpui_kit::KeyBinding::new("ctrl-`", ToggleTerminalDrawer, Some("LapisWorkspace")),
     ]);
 }
 
@@ -114,6 +120,7 @@ struct Workspace {
     graph_view: Option<crate::GraphView>,
     /// The vault on disk, for the graph's per-vault memory and its error text.
     vault_root: std::path::PathBuf,
+    terminal: terminal::WorkspaceTerminal,
 }
 
 impl Workspace {
@@ -163,6 +170,7 @@ impl Workspace {
             code_graph: crate::CodeGraphOverlay::absent(),
             graph_view: None,
             vault_root: std::path::PathBuf::new(),
+            terminal: terminal::WorkspaceTerminal::default(),
         };
         workspace.focus.focus(window, cx);
         workspace
