@@ -347,6 +347,9 @@ mod tests {
         assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
         assert!(dirs.contains(&home.join(".local/bin")));
         assert!(!search_dirs(None, None, false).contains(&PathBuf::from("/opt/homebrew/bin")));
+        let deduped = search_dirs(Some(OsStr::new("/usr/bin:/usr/local/bin:/a::/b:")), None, false);
+        assert_eq!(deduped.iter().filter(|dir| *dir == &PathBuf::from("/usr/bin")).count(), 1);
+        assert!(deduped.iter().all(|dir| !dir.as_os_str().is_empty()));
     }
 
     #[cfg(unix)]
@@ -418,6 +421,12 @@ mod tests {
                 .expect_err("missing")
                 .contains("absolute executable")
         );
+        let relative = PathBuf::from(format!("lapis-relative-shell-{}", std::process::id()));
+        write_exe(&relative, "#!/bin/sh\n");
+        let relative_error =
+            choose_shell(Some(&relative.to_string_lossy()), &d, None).expect_err("relative existing");
+        let _ = std::fs::remove_file(&relative);
+        assert!(relative_error.contains("absolute"), "{relative_error}");
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
@@ -450,6 +459,10 @@ mod tests {
             herdr_session_slug(Path::new("/vaults/Notes")),
             herdr_session_slug(Path::new("/vaults/Notes"))
         );
+        assert!(
+            herdr_session_slug(Path::new("/vaults/My.Vault_Name-2")).starts_with("lapis-My.Vault_Name-2-")
+        );
+        assert!(herdr_session_slug(Path::new("/vaults/a  b")).starts_with("lapis-a-b-"));
     }
 
     #[test]
@@ -495,6 +508,18 @@ mod tests {
         assert!(mux_command(Preset::KittyBrowser, TerminalMuxKind::Herdr, &d, slug).is_none());
         assert!(mux_command(Preset::DefaultShell, TerminalMuxKind::Zellij, &d, slug).is_some());
         assert!(mux_command(Preset::DefaultShell, TerminalMuxKind::Rex, &d, slug).is_some());
+    }
+
+    #[test]
+    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
+    fn data_dir_and_discover_all_match_process_environment() {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let xdg = std::env::var_os("XDG_DATA_HOME");
+        let expected_dir = data_dir_from(home.as_deref(), xdg.as_deref(), cfg!(target_os = "macos"));
+        assert_eq!(data_dir(), expected_dir);
+        let dirs =
+            search_dirs(std::env::var_os("PATH").as_deref(), home.as_deref(), cfg!(target_os = "macos"));
+        assert_eq!(discover_all(), discover_in(&dirs, data_dir().as_deref()));
     }
 
     #[cfg(feature = "desktop")]

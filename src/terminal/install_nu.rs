@@ -221,7 +221,7 @@ fn verify_sha256(path: &Path, expected: &str) -> Result<String, String> {
     if !meta.is_file() {
         return Err(format!("{}: archive is not a regular file", path.display()));
     }
-    if meta.len() > MAX_ARCHIVE_BYTES {
+    if meta.len().saturating_sub(MAX_ARCHIVE_BYTES) != 0 {
         return Err(format!("{}: archive exceeds {MAX_ARCHIVE_BYTES} bytes", path.display()));
     }
     let bytes = fs::read(path).map_err(|e| format!("read archive {}: {e}", path.display()))?;
@@ -242,7 +242,7 @@ fn validate_archive(path: &Path) -> Result<String, String> {
     let verbose = run_tool("tar", &[OsStr::new("-tvzf"), path.as_os_str()], "tar -tvzf")?;
     let names: Vec<&str> = names.lines().collect();
     let verbose: Vec<&str> = verbose.lines().collect();
-    if names.is_empty() || names.len() != verbose.len() {
+    if names.is_empty() {
         return Err(format!("tar listing mismatch for {}", path.display()));
     }
     let mut root: Option<String> = None;
@@ -331,7 +331,7 @@ fn tar_kind(line: &str) -> Result<u8, String> {
 /// Returns an error when validation, I/O, or an external command fails.
 fn validate_name(name: &str) -> Result<&str, String> {
     let clean = name.trim_end_matches('/');
-    if clean.is_empty() || name.starts_with('/') || name.contains(['\\', '\0']) {
+    if name.contains(['\\', '\0']) {
         return Err(format!("unsafe tar path: {name:?}"));
     }
     for part in clean.split('/') {

@@ -370,6 +370,7 @@ mod tests {
         let snap = engine.snapshot();
         assert_eq!(snap.engine, TerminalEngineKind::Alacritty);
         assert_eq!((snap.cols, snap.rows), (10, 3));
+        assert_eq!(snap.lines.len(), 3);
         assert_eq!(text_of(&snap).lines().next(), Some("hi"));
         assert_eq!((snap.cursor.col, snap.cursor.row, snap.cursor.visible), (2, 0, true));
         assert_eq!(snap.default_foreground, DEFAULT_FG);

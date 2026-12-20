@@ -30,7 +30,6 @@ pub const DEFAULT_CELL_W_PX: u16 = 10;
 /// Default cell pixel height (24 x 20 = 480).
 pub const DEFAULT_CELL_H_PX: u16 = 20;
 /// Error returned by the non-desktop manager stubs.
-#[cfg(not(feature = "desktop"))]
 pub const DESKTOP_ONLY: &str = "Terminal sessions require the desktop build (`--features desktop`)";
 
 /// Capabilities for a configured engine setting. G1a ships Alacritty only.
@@ -153,7 +152,7 @@ mod desktop {
 
         fn terminate_group(&mut self) {
             #[cfg(unix)]
-            if let Some(pgid) = self.pgid.filter(|pid| *pid > 0) {
+            if let Some(pgid) = self.pgid.filter(|pid| pid.is_positive()) {
                 // SAFETY: pgid is the positive process group of the PTY child we spawned with setsid; signal errors from an already-exited group are ignored.
                 unsafe {
                     libc::killpg(pgid, libc::SIGTERM);
@@ -266,14 +265,6 @@ mod desktop {
         }
     }
 
-    impl Drop for TerminalRuntime {
-        fn drop(&mut self) {
-            for (_, mut session) in self.sessions.drain() {
-                session.shutdown();
-            }
-        }
-    }
-
     /// Resolved program and argument vector for a terminal launch.
     #[derive(Debug)]
     pub(super) struct Launch {
@@ -322,7 +313,7 @@ mod desktop {
             engine,
             child: Some(child),
             killer,
-            pgid: pgid.filter(|pid| *pid > 0),
+            pgid: pgid.filter(|pid| pid.is_positive()),
             closed: false,
         })
     }
@@ -406,7 +397,7 @@ mod desktop {
         discover::choose_shell(shell, tools, env_shell.as_deref())
     }
 
-    fn reader_loop(
+    pub(super) fn reader_loop(
         mut reader: Box<dyn Read + Send>,
         engine: Arc<Mutex<Box<dyn engine::TerminalEngine + Send>>>,
         writer: Arc<Mutex<Box<dyn Write + Send>>>,
@@ -414,9 +405,10 @@ mod desktop {
         let mut buf = [0u8; 8192];
         loop {
             let n = match reader.read(&mut buf) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
                 Ok(n) => n,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
             };
             if let Some(chunk) = buf.get(..n) {
                 forward_responses(&engine, &writer, chunk);
@@ -452,7 +444,7 @@ mod desktop {
     }
 }
 
-#[cfg(not(feature = "desktop"))]
+#[cfg_attr(feature = "desktop", allow(dead_code))]
 mod stub {
     use super::{DESKTOP_ONLY, TerminalId, TerminalSnapshot, TerminalSpawnRequest};
 

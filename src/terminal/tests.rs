@@ -84,6 +84,8 @@ mod desktop_tests {
         let mut request = shell_request("", "/bin/sh");
         request.cols = 0;
         request.rows = 0;
+        request.cell_width_px = 0;
+        request.cell_height_px = 0;
         request.vault_root = root.display().to_string();
         let id = manager.spawn(&request).expect("spawn shell");
         assert_eq!(id, TerminalId(1));
@@ -279,6 +281,8 @@ mod desktop_tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         service.terminal_resize(id, 90, 30, 10, 20).expect("bridge resize");
+        let resized = service.terminal_snapshot(id).expect("resized bridge snapshot");
+        assert_eq!((resized.cols, resized.rows), (90, 30));
         service.terminal_close(id).expect("bridge close");
         assert!(service.terminal_snapshot(id).is_err());
         std::fs::remove_dir_all(root).expect("cleanup");
@@ -365,12 +369,69 @@ mod desktop_tests {
         );
         std::fs::remove_dir_all(root).expect("cleanup");
     }
+
+    struct FlakyReader(Vec<std::io::Result<&'static str>>);
+
+    impl std::io::Read for FlakyReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            match self.0.remove(0) {
+                Ok(data) => {
+                    buf[..data.len()].copy_from_slice(data.as_bytes());
+                    Ok(data.len())
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
+
+    /// # Panics
+    /// Panics only when a test or invariant assertion fails.
+    #[test]
+    fn reader_loop_retries_interrupted_and_stops_on_other_errors() {
+        use crate::terminal::alacritty::AlacrittyEngine;
+        use crate::terminal::engine::TerminalEngine;
+        use std::sync::{Arc, Mutex};
+        let steps = vec![
+            Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "retry")),
+            Ok("in"),
+            Err(std::io::Error::other("stop")),
+            Ok("bad"),
+            Ok(""),
+        ];
+        let reader: Box<dyn std::io::Read + Send> = Box::new(FlakyReader(steps));
+        let engine: Arc<Mutex<Box<dyn TerminalEngine + Send>>> =
+            Arc::new(Mutex::new(Box::new(AlacrittyEngine::new(8, 2, 10))));
+        let writer: Arc<Mutex<Box<dyn std::io::Write + Send>>> = Arc::new(Mutex::new(Box::new(Vec::new())));
+        desktop::reader_loop(reader, Arc::clone(&engine), writer);
+        let snapshot = engine.lock().expect("engine lock").snapshot();
+        let text: String = snapshot.lines[0].cells.iter().map(|cell| cell.text.as_str()).collect();
+        assert!(text.contains("in"), "interrupted read retried: {text:?}");
+        assert!(!text.contains("bad"), "non-interrupted error stops reader: {text:?}");
+    }
 }
 
-#[cfg(not(feature = "desktop"))]
 mod stub_tests {
     use super::*;
 
+    /// # Panics
+    /// Panics only when a test or invariant assertion fails.
+    #[test]
+    fn stub_manager_returns_clear_errors_on_every_operation() {
+        let mut manager = super::stub::TerminalRuntime::new();
+        let request = TerminalSpawnRequest::default();
+        assert_eq!(manager.spawn(&request).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.write(TerminalId(1), b"x").expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.resize(TerminalId(1), 80, 24, 8, 16).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.snapshot(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.close(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
+    }
+
+    #[cfg(not(feature = "desktop"))]
+    /// # Panics
+    /// Panics only when a test or invariant assertion fails.
     #[test]
     fn non_desktop_manager_and_service_return_clear_errors() {
         let mut manager = TerminalManager::new();

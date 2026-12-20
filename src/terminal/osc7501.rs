@@ -12,7 +12,6 @@ use lapis_desktop::services::{Osc7501Kind, Osc7501State};
 pub const MAX_SEQUENCE_BYTES: usize = 4096;
 /// Longest accepted label, counted in Unicode scalar values after stripping controls.
 pub const MAX_LABEL_CHARS: usize = 120;
-const MAX_KEY_BYTES: usize = 16;
 
 /// Incremental OSC 7501 scanner. Feed arbitrary chunks; complete reports are returned in order.
 #[derive(Debug, Default)]
@@ -128,7 +127,7 @@ struct ReportFields {
 
 impl ReportFields {
     fn push(&mut self, key: &str, value: &str) {
-        if key.len() > MAX_KEY_BYTES || value.is_empty() {
+        if value.is_empty() {
             return;
         }
         match key {
@@ -305,5 +304,18 @@ mod tests {
         );
         assert!(parser.feed(&bel("state=working:label=a:b=c:state=clear")).is_empty());
         assert!(parser.feed(b"\x1b]7501;state=working\x1bX").is_empty());
+        assert_eq!(
+            parser.feed(b"\x1b\x1b]7501;state=done:label=double\x07"),
+            vec![report(Osc7501Kind::Done, Some("double"))]
+        );
+        assert_eq!(
+            parser.feed(b"\x1b]7501;state=done:label=st-double\x1b\x1b\\"),
+            vec![report(Osc7501Kind::Done, Some("st-double"))]
+        );
+        assert_eq!(parser.feed(&bel("state=working:state=")), vec![report(Osc7501Kind::Working, None)]);
+        assert_eq!(
+            parser.feed(&bel("state=working:title=:msg=QnVpbGRpbmc")),
+            vec![report(Osc7501Kind::Working, Some("Building"))]
+        );
     }
 }

@@ -187,6 +187,19 @@ fn fixtures_cover_missing_nested_outside_and_link_archives() {
     fs::create_dir_all(empty_parent.join("root")).expect("empty root");
     let empty_archive = make_tar(&empty_parent, &["root"]);
     assert!(validate_archive(&empty_archive).expect_err("empty members").contains("missing nu or LICENSE"));
+    let no_entries = dir.join("no-entries.txt");
+    fs::write(&no_entries, b"").expect("empty list");
+    let truly_empty = dir.join("truly-empty.tar.gz");
+    let status = Command::new("tar")
+        .args(["-czf"])
+        .arg(&truly_empty)
+        .arg("-T")
+        .arg(&no_entries)
+        .env("COPYFILE_DISABLE", "1")
+        .status()
+        .expect("run tar empty");
+    assert!(status.success());
+    assert!(validate_archive(&truly_empty).expect_err("empty tar").contains("listing mismatch"));
     #[cfg(unix)]
     {
         let parent4 = dir.join("src4");
