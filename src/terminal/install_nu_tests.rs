@@ -1,6 +1,7 @@
 //! Tests for the explicit lazy Nushell installer.
 use super::*;
 use std::ffi::OsStr;
+use std::io::Read;
 
 /// # Panics
 /// Panics when the temp directory cannot be created.
@@ -56,7 +57,7 @@ fn standard_fixture(label: &str) -> (PathBuf, PathBuf) {
 
 #[expect(clippy::missing_panics_doc, reason = "test assertions")]
 fn sha_of(path: &Path) -> String {
-    let mut file = File::open(path).expect("open fixture");
+    let mut file = fs::File::open(path).expect("open fixture");
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).expect("read fixture");
     let mut hash = String::new();
@@ -95,7 +96,7 @@ fn checksum_mismatch_leaves_destination_untouched() {
     fs::create_dir_all(&dir_as_file).expect("dir");
     assert!(verify_sha256(&dir_as_file, "00").expect_err("not file").contains("not a regular file"));
     let oversized = dir.join("oversized.tar.gz");
-    File::create(&oversized).expect("sparse").set_len(MAX_ARCHIVE_BYTES + 1).expect("sparse size");
+    fs::File::create(&oversized).expect("sparse").set_len(MAX_ARCHIVE_BYTES + 1).expect("sparse size");
     assert!(verify_sha256(&oversized, "00").expect_err("oversized").contains("exceeds"));
     fs::remove_dir_all(dir).expect("cleanup");
 }
@@ -114,6 +115,12 @@ fn positive_install_extracts_only_allowed_files_and_smokes_version() {
     assert!(dest.join("bin/nu").is_file());
     assert_eq!(fs::read_to_string(dest.join("nu/LICENSE")).expect("license"), "MIT License\n");
     assert!(!dest.join("nu/README.txt").exists(), "non-allowlisted entries are not extracted");
+    let staged: Vec<_> = fs::read_dir(&dest)
+        .expect("dest listing")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(staged.iter().all(|name| !name.starts_with(".nu-stage-")), "{staged:?}");
     let status = Command::new(dest.join("bin/nu")).arg("--version").output().expect("run nu");
     assert!(status.status.success());
     assert!(String::from_utf8_lossy(&status.stdout).contains(NU_VERSION));
@@ -123,7 +130,7 @@ fn positive_install_extracts_only_allowed_files_and_smokes_version() {
 #[test]
 #[expect(clippy::missing_panics_doc, reason = "test assertions")]
 fn listing_validation_rejects_unsafe_paths_links_and_non_regular_entries() {
-    for bad in ["../evil", "/absolute", "a/./b", "a//b", "a\\b", ""] {
+    for bad in ["../evil", "/absolute", "a/./b", "a//b", "a\\b", "a\0b", ""] {
         assert!(validate_name(bad).is_err(), "path {bad:?} must be rejected");
     }
     assert_eq!(validate_name("root/nu").expect("safe"), "root/nu");
@@ -137,7 +144,9 @@ fn listing_validation_rejects_unsafe_paths_links_and_non_regular_entries() {
     assert!(tar_kind("prw------- 0 0 1 Dec 19 00:00 root/fifo").expect_err("fifo").contains("unsupported"));
     assert!(tar_kind("").expect_err("empty").contains("empty"));
     let mut root = None;
-    assert!(set_tar_root(&mut root, "bad|root").is_err());
+    for bad_root in ["", ".", "..", "bad|root", "has space"] {
+        assert!(set_tar_root(&mut root, bad_root).is_err(), "root {bad_root:?}");
+    }
     assert!(set_tar_root(&mut root, "root").is_ok());
     assert!(set_tar_root(&mut root, "root").is_ok());
     assert!(set_tar_root(&mut root, "other").expect_err("other root").contains("outside root"));
@@ -244,6 +253,8 @@ fn smoke_and_tool_failures_are_reported_with_context() {
             .expect_err("missing")
             .contains("probe")
     );
+    assert_eq!(run_tool("true", &[], "true").expect("true succeeds"), "");
+    assert!(smoke_version(&dir.join("missing-nu")).expect_err("missing binary").contains("--version"));
     let false_tool = dir.join("false-tool");
     write_file(&false_tool, b"#!/bin/sh\necho nope >&2\nexit 3\n", true);
     let error = run_tool(&false_tool.to_string_lossy(), &[], "probe fail").expect_err("exit nonzero");

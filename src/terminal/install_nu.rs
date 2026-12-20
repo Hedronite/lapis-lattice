@@ -5,8 +5,8 @@
 //! validated with system `tar -tzf`/`-tvzf`, and only `nu` + `LICENSE` are
 //! extracted into a staging dir, signed on macOS, smoke-run, and renamed.
 
-use std::fs::{self, File};
-use std::io::Read;
+use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,8 +17,7 @@ use super::discover;
 
 /// Pinned Nushell release used by every platform branch.
 pub const NU_VERSION: &str = "0.118.0";
-const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
-const ERRORS_CAP: usize = 240;
+const MAX_ARCHIVE_BYTES: u64 = 268_435_456;
 
 /// One pinned platform asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,19 +107,19 @@ pub(crate) fn install_from_archive(
     let digest = verify_sha256(archive, expected_sha256)?;
     let root = validate_archive(archive)?;
     let stage = Stage::new(dest, ".nu-stage-")?;
-    let output = Command::new("tar")
-        .args(["-xzf"])
-        .arg(archive)
-        .arg("-C")
-        .arg(&stage.0)
-        .args(["--strip-components=1", "--"])
-        .arg(format!("{root}/nu"))
-        .arg(format!("{root}/LICENSE"))
-        .output()
-        .map_err(|e| format!("run tar extract: {e}"))?;
-    if !output.status.success() {
-        return Err(format!("tar extract failed ({}): {}", output.status, short(&output.stderr)));
-    }
+    let nu_member = format!("{root}/nu");
+    let license_member = format!("{root}/LICENSE");
+    let args = [
+        OsStr::new("-xzf"),
+        archive.as_os_str(),
+        OsStr::new("-C"),
+        stage.0.as_os_str(),
+        OsStr::new("--strip-components=1"),
+        OsStr::new("--"),
+        OsStr::new(nu_member.as_str()),
+        OsStr::new(license_member.as_str()),
+    ];
+    let _ = run_tool("tar", &args, "tar extract")?;
     let staged_nu = stage.0.join("nu");
     #[cfg(unix)]
     {
@@ -167,7 +166,7 @@ fn acquire_archive_with(
         .output()
         .map_err(|e| format!("run curl: {e}"))?;
     if !output.status.success() {
-        return Err(format!("curl failed ({}): {}", output.status, short(&output.stderr)));
+        return Err(format!("curl failed ({}): {}", output.status, String::from_utf8_lossy(&output.stderr)));
     }
     Ok((archive, Some(guard)))
 }
@@ -177,7 +176,7 @@ struct Stage(PathBuf);
 
 impl Stage {
     /// # Errors
-    /// Returns an error when validation, I/O, or an external command fails.
+    /// Returns an error when the staging directory cannot be created.
     fn new(parent: &Path, prefix: &str) -> Result<Self, String> {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -196,29 +195,15 @@ impl Drop for Stage {
 /// # Errors
 /// Returns an error when validation, I/O, or an external command fails.
 fn verify_sha256(path: &Path, expected: &str) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
-    let meta = file.metadata().map_err(|e| format!("stat {}: {e}", path.display()))?;
+    let meta = fs::metadata(path).map_err(|e| format!("open {}: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("{}: archive is not a regular file", path.display()));
     }
     if meta.len() > MAX_ARCHIVE_BYTES {
         return Err(format!("{}: archive exceeds {MAX_ARCHIVE_BYTES} bytes", path.display()));
     }
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf).map_err(|e| format!("read archive: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        if let Some(chunk) = buf.get(..n) {
-            hasher.update(chunk);
-        }
-    }
-    let mut actual = String::new();
-    for byte in hasher.finalize() {
-        actual.push_str(&format!("{byte:02x}"));
-    }
+    let bytes = fs::read(path).map_err(|e| format!("read archive {}: {e}", path.display()))?;
+    let actual: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
     if actual != expected {
         return Err(format!(
             "nu archive SHA-256 mismatch for {}: expected {expected}, got {actual}",
@@ -226,11 +211,6 @@ fn verify_sha256(path: &Path, expected: &str) -> Result<String, String> {
         ));
     }
     Ok(actual)
-}
-
-fn short(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
-    text.trim().chars().rev().take(ERRORS_CAP).collect::<String>().chars().rev().collect()
 }
 
 /// # Errors
@@ -249,25 +229,29 @@ fn validate_archive(path: &Path) -> Result<String, String> {
         let line = verbose.get(index).copied().unwrap_or_default();
         let kind = tar_kind(line)?;
         let name = validate_name(raw)?;
-        let file = if kind == b'd' {
+        if kind == b'd' {
             if name.contains('/') {
                 return Err(format!("tar directory entry is not allowlisted: {name}"));
             }
             set_tar_root(&mut root, name)?;
             continue;
-        };
-        let Some((entry_root, base)) = name.split_once('/') else {
-            return Err(format!("tar entry is not allowlisted: {name}"));
-        };
+        }
+        let (entry_root, base) =
+            name.split_once('/').ok_or_else(|| format!("tar entry is not allowlisted: {name}"))?;
         if base.contains('/') {
             return Err(format!("tar entry is not allowlisted: {name}"));
         }
         set_tar_root(&mut root, entry_root)?;
-        match base {
-            "nu" if !has_nu => has_nu = true,
-            "LICENSE" if !has_license => has_license = true,
-            "nu" | "LICENSE" => return Err(format!("tar archive contains duplicate {base}")),
-            _ => {}
+        if base == "nu" {
+            if has_nu {
+                return Err("tar archive contains duplicate nu".into());
+            }
+            has_nu = true;
+        } else if base == "LICENSE" {
+            if has_license {
+                return Err("tar archive contains duplicate LICENSE".into());
+            }
+            has_license = true;
         }
     }
     let root = root.ok_or("tar archive is empty")?;
@@ -280,12 +264,7 @@ fn validate_archive(path: &Path) -> Result<String, String> {
 /// # Errors
 /// Returns an error when validation, I/O, or an external command fails.
 fn list_tar(path: &Path, flag: &str) -> Result<String, String> {
-    let output =
-        Command::new("tar").arg(flag).arg(path).output().map_err(|e| format!("run tar {flag}: {e}"))?;
-    if !output.status.success() {
-        return Err(format!("tar {flag} failed ({}): {}", output.status, short(&output.stderr)));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    run_tool("tar", &[OsStr::new(flag), path.as_os_str()], &format!("tar {flag}"))
 }
 
 /// # Errors
@@ -336,25 +315,20 @@ fn set_tar_root(root: &mut Option<String>, candidate: &str) -> Result<(), String
 
 /// # Errors
 /// Returns an error when validation, I/O, or an external command fails.
-fn run_tool(program: &str, args: &[&std::ffi::OsStr], label: &str) -> Result<String, String> {
+fn run_tool(program: &str, args: &[&OsStr], label: &str) -> Result<String, String> {
     let output = Command::new(program).args(args).output().map_err(|e| format!("{label}: {e}"))?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
-    Err(format!("{label} failed ({}): {}", output.status, short(&output.stderr)))
+    Err(format!("{label} failed ({}): {}", output.status, String::from_utf8_lossy(&output.stderr)))
 }
 
 /// # Errors
 /// Returns an error when validation, I/O, or an external command fails.
 fn sign_macos(nu: &Path) -> Result<(), String> {
-    let sign = [
-        std::ffi::OsStr::new("--force"),
-        std::ffi::OsStr::new("--sign"),
-        std::ffi::OsStr::new("-"),
-        nu.as_os_str(),
-    ];
+    let sign = [OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-"), nu.as_os_str()];
     run_tool("codesign", &sign, "codesign --force --sign -")?;
-    let verify = [std::ffi::OsStr::new("--verify"), std::ffi::OsStr::new("--strict"), nu.as_os_str()];
+    let verify = [OsStr::new("--verify"), OsStr::new("--strict"), nu.as_os_str()];
     run_tool("codesign", &verify, "codesign --verify --strict")?;
     Ok(())
 }
@@ -374,7 +348,7 @@ fn smoke_version(nu: &Path) -> Result<String, String> {
     if !line.contains(NU_VERSION) {
         return Err(format!("{} --version did not report {NU_VERSION}: {line}", nu.display()));
     }
-    Ok(line.chars().take(120).collect())
+    Ok(line.to_string())
 }
 
 #[cfg(test)]
