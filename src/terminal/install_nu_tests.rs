@@ -268,27 +268,21 @@ fn download_and_publish_failure_paths_are_covered() {
 /// # Panics
 /// Panics when a test assertion fails.
 fn smoke_and_tool_failures_are_reported_with_context() {
-    let dir = temp_root("tools");
-    let wrong = dir.join("wrong");
-    fs::create_dir_all(&wrong).expect("wrong dir");
-    write_file(&wrong.join("nu"), b"#!/bin/sh\necho 0.0.1\n", true);
-    assert!(smoke_version(&wrong.join("nu")).expect_err("wrong version").contains("did not report"));
-    let fail = dir.join("fail");
-    fs::create_dir_all(&fail).expect("fail dir");
-    write_file(&fail.join("nu"), b"#!/bin/sh\nexit 7\n", true);
-    assert!(smoke_version(&fail.join("nu")).expect_err("nonzero").contains("failed"));
+    let wrong = Path::new("/usr/bin/true");
+    assert!(smoke_version(wrong).expect_err("wrong version").contains("did not report"));
+    let fail = Path::new("/usr/bin/false");
+    assert!(smoke_version(fail).expect_err("nonzero").contains("failed"));
     assert!(
         run_tool("definitely-not-a-program", &[OsStr::new("x")], "probe")
             .expect_err("missing")
             .contains("probe")
     );
     assert_eq!(run_tool("true", &[], "true").expect("true succeeds"), "");
-    assert!(smoke_version(&dir.join("missing-nu")).expect_err("missing binary").contains("--version"));
-    let false_tool = dir.join("false-tool");
-    write_file(&false_tool, b"#!/bin/sh\necho nope >&2\nexit 3\n", true);
-    let error = run_tool(&false_tool.to_string_lossy(), &[], "probe fail").expect_err("exit nonzero");
+    let missing = std::env::temp_dir().join("lapis-missing-nu");
+    assert!(smoke_version(&missing).expect_err("missing binary").contains("--version"));
+    let error = run_tool("/bin/sh", &[OsStr::new("-c"), OsStr::new("echo nope >&2; exit 3")], "probe fail")
+        .expect_err("exit nonzero");
     assert!(error.contains("probe fail") && error.contains("nope"), "{error}");
-    fs::remove_dir_all(dir).expect("cleanup");
 }
 
 #[test]
