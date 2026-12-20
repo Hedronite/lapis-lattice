@@ -159,6 +159,9 @@ pub enum Command {
     /// Desktop shell (GPUI). Needs a build with `--features desktop`; `--check` reports what is available.
     Desktop(DesktopArgs),
 
+    /// Explicit terminal maintenance actions such as `lapis terminal install-nu`.
+    Terminal(crate::terminal_args::TerminalArgs),
+
     /// Page-spanned PDF tree. Needs a build with `--features tome` (off by default).
     Tome {
         #[command(subcommand)]

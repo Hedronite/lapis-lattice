@@ -146,8 +146,6 @@ fn default_terminal_scrollback() -> usize {
     5_000
 }
 
-/// Helper documentation.
-///
 /// # Errors
 /// Returns an error when validation, I/O, or a child command fails.
 fn deserialize_terminal_scrollback<'de, D>(deserializer: D) -> std::result::Result<usize, D::Error>
@@ -158,8 +156,6 @@ where
     Ok(value.clamp(MIN_TERMINAL_SCROLLBACK, MAX_TERMINAL_SCROLLBACK))
 }
 
-/// Helper documentation.
-///
 /// # Errors
 /// Returns an error when validation, I/O, or a child command fails.
 fn deserialize_terminal_shell<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
@@ -173,8 +169,6 @@ where
     Ok(value)
 }
 
-/// Helper documentation.
-///
 /// # Errors
 /// Returns an error when validation, I/O, or a child command fails.
 fn validate_terminal_shell(shell: &str) -> std::result::Result<(), String> {
@@ -828,8 +822,6 @@ mod tests {
         assert_eq!(expand_tilde("/a/~/b"), PathBuf::from("/a/~/b"));
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -882,8 +874,6 @@ mod tests {
         );
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -907,6 +897,8 @@ mod tests {
                 "shell {bad:?} must be rejected"
             );
         }
+        assert!(validate_terminal_shell("/absolute/with\0nul").is_err());
+        assert!(validate_terminal_shell("auto").is_ok());
         assert!(toml::from_str::<Config>("[terminal]\nengine = \"bogus\"\n").is_err());
         assert!(toml::from_str::<Config>("[terminal]\nmux = \"tmux\"\n").is_err());
         assert!(toml::from_str::<Config>("[terminal]\nscrollback = \"many\"\n").is_err());

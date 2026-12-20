@@ -5,8 +5,6 @@ use lapis_desktop::services::{
     TerminalEngineKind, TerminalLaunchPreset, TerminalMuxKind, TerminalSpawnRequest,
 };
 
-/// Helper documentation.
-///
 /// # Panics
 /// Panics only when a test or invariant assertion fails.
 #[test]
@@ -42,8 +40,6 @@ mod desktop_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     fn snapshot_text(manager: &mut TerminalManager, id: TerminalId) -> String {
@@ -82,8 +78,6 @@ mod desktop_tests {
         }
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     fn script(root: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
@@ -94,8 +88,6 @@ mod desktop_tests {
         path
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -110,8 +102,6 @@ mod desktop_tests {
         );
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -158,8 +148,6 @@ mod desktop_tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -181,8 +169,6 @@ mod desktop_tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -232,8 +218,6 @@ mod desktop_tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -256,8 +240,6 @@ mod desktop_tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -289,8 +271,6 @@ mod desktop_tests {
         assert!(manager.write(TerminalId(999), b"x").expect_err("unknown").contains("not found"));
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -333,8 +313,6 @@ mod desktop_tests {
     }
 
     #[test]
-    /// Test helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test assertion fails.
     fn resolve_launch_covers_presets_and_tool_missing_errors() {
@@ -394,8 +372,6 @@ mod desktop_tests {
     }
 
     #[test]
-    /// Test helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test assertion fails.
     fn prepare_command_applies_args_cwd_and_sanitized_env() {

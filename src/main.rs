@@ -78,45 +78,22 @@ fn elapsed_ms() -> f64 {
 #[tokio::main]
 async fn main() -> ExitCode {
     let _ = START.set(std::time::Instant::now());
-    if let Some(code) = terminal_args::run_from_env() {
-        return ExitCode::from(code);
-    }
-    let cli = parse_cli_or_exit();
+    // clap exits 2 on usage errors by default; SPEC reserves 2 for "lattice
+    // down", so route usage errors through our own code (1).
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(e) => {
+            use clap::error::ErrorKind;
+            let _ = e.print();
+            return match e.kind() {
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => ExitCode::SUCCESS,
+                _ => ExitCode::from(1),
+            };
+        }
+    };
     let cli = desktop_services::default_surface(cli, &std::env::current_exe().unwrap_or_default());
     let json = cli.global.json;
-    finish_run(run(cli).await, json)
-}
-
-/// Parse or exit with the clap-derived status.
-fn parse_cli_or_exit() -> Cli {
-    match parse_cli() {
-        Ok(cli) => cli,
-        Err(code) => std::process::exit(i32::from(code)),
-    }
-}
-
-/// Parse the CLI; clap exits 2 on usage errors by default, but SPEC reserves 2
-/// for lattice-down, so usage errors route through exit code 1.
-///
-/// # Errors
-/// Returns the process exit code for help/version (0) or a usage error (1).
-fn parse_cli() -> std::result::Result<Cli, u8> {
-    match Cli::try_parse() {
-        Ok(cli) => Ok(cli),
-        Err(error) => Err(clap_error_code(error)),
-    }
-}
-
-fn clap_error_code(error: clap::Error) -> u8 {
-    drop(error.print());
-    match error.kind() {
-        clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => 0,
-        _ => 1,
-    }
-}
-
-fn finish_run(result: Result<()>, json: bool) -> ExitCode {
-    match result {
+    match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             report_error(&e, json);
@@ -136,6 +113,9 @@ fn report_error(e: &LapisError, json: bool) {
 async fn run(cli: Cli) -> Result<()> {
     if let Some(Command::PdfRender(args)) = &cli.subcommand {
         return pdf_render::worker(args).map_err(LapisError::Internal);
+    }
+    if let Some(Command::Terminal(args)) = &cli.subcommand {
+        return crate::terminal_args::run(args);
     }
     let cfg = config::load()?;
     let vault_flag = cli.global.vault.clone();
@@ -162,7 +142,7 @@ async fn run(cli: Cli) -> Result<()> {
 async fn dispatch(ctx: Ctx, cmd: Command) -> Result<()> {
     match cmd {
         Command::PdfRender(_) => unreachable!("PDF worker is handled before configuration"),
-        Command::Init(_) => unreachable!("init is handled before vault resolve"),
+        Command::Init(_) | Command::Terminal(_) => unreachable!("init/terminal handled before vault resolve"),
         Command::Plugin { .. } => unreachable!("plugins are handled before vault resolve"),
         Command::Vault { command: VaultCommand::Info } => vault_info(&ctx).await,
         Command::Search(args) => search(&ctx, args).await,

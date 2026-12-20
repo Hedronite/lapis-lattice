@@ -410,8 +410,6 @@ mod tests {
             .join("\n")
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -434,8 +432,6 @@ mod tests {
         assert!(engine.capabilities().osc7501);
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -473,8 +469,6 @@ mod tests {
         assert!(snap.cursor.visible);
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -510,8 +504,6 @@ mod tests {
         assert!(color.contains("abab/cdcd/efef"), "{color}");
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -539,8 +531,6 @@ mod tests {
         assert_eq!(engine.take_responses().len(), 0);
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]

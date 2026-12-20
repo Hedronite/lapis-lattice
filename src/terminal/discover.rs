@@ -165,8 +165,6 @@ pub fn choose_shell(
     }
 }
 
-/// Helper documentation.
-///
 /// # Errors
 /// Returns an error when validation, I/O, or a child command fails.
 fn auto_shell(discoveries: &Discoveries, env_shell: Option<&OsStr>) -> Result<PathBuf, String> {
@@ -187,8 +185,6 @@ fn auto_shell(discoveries: &Discoveries, env_shell: Option<&OsStr>) -> Result<Pa
     }
 }
 
-/// Helper documentation.
-///
 /// # Errors
 /// Returns an error when validation, I/O, or a child command fails.
 fn configured_shell(path: &Path) -> Result<PathBuf, String> {
@@ -368,8 +364,6 @@ fn default_mux(
 mod tests {
     use super::*;
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     fn temp_dir(label: &str) -> PathBuf {
@@ -380,8 +374,6 @@ mod tests {
         dir
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[cfg(unix)]
@@ -394,8 +386,6 @@ mod tests {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod stub");
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -421,8 +411,6 @@ mod tests {
         assert_eq!(data_dir_from(None, None, false), None);
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -439,8 +427,6 @@ mod tests {
         assert!(!linux.contains(&PathBuf::from("/opt/homebrew/bin")));
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[cfg(unix)]
@@ -469,8 +455,6 @@ mod tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -500,8 +484,6 @@ mod tests {
         );
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[cfg(unix)]
@@ -519,8 +501,6 @@ mod tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -554,8 +534,6 @@ mod tests {
         );
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -580,8 +558,6 @@ mod tests {
         assert_eq!(child_tmpdir(None), std::env::temp_dir());
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -611,8 +587,6 @@ mod tests {
         assert!(mux_command(Preset::DefaultShell, TerminalMuxKind::Rex, &d, slug).is_some());
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[cfg(feature = "desktop")]

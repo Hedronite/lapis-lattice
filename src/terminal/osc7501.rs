@@ -208,8 +208,6 @@ mod tests {
         bytes
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -236,8 +234,6 @@ mod tests {
         }
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -256,8 +252,6 @@ mod tests {
         );
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -277,8 +271,6 @@ mod tests {
         );
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -294,8 +286,6 @@ mod tests {
         assert_eq!(empty, vec![report(Osc7501Kind::Idle, None)]);
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -314,8 +304,6 @@ mod tests {
         );
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]

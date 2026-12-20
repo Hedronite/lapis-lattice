@@ -50,8 +50,6 @@ pub fn alacritty_caps(max_sessions: usize) -> TerminalCaps {
 mod tests {
     use super::*;
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
@@ -62,8 +60,6 @@ mod tests {
         assert!(error.contains("Ghostty engine is not available"), "{error}");
     }
 
-    /// Helper documentation.
-    ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
     #[test]
