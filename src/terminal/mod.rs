@@ -15,6 +15,14 @@ pub(crate) mod osc7501;
 
 #[cfg(feature = "desktop")]
 pub(crate) mod alacritty;
+#[cfg(feature = "desktop")]
+pub(crate) mod ghostty;
+#[cfg(feature = "desktop")]
+pub(crate) mod ghostty_abi;
+#[cfg(feature = "desktop")]
+pub(crate) mod ghostty_callbacks;
+#[cfg(feature = "desktop")]
+pub(crate) mod ghostty_convert;
 
 /// Hard cap on concurrent PTY sessions.
 pub(crate) const MAX_TERMINAL_SESSIONS: usize = 16;
@@ -42,17 +50,22 @@ pub(crate) fn caps_for_setting(setting: TerminalEngineKind) -> Result<TerminalCa
     }
     #[cfg(feature = "desktop")]
     {
-        let _ignored = engine::resolve_engine(setting)?;
-        Ok(TerminalCaps {
-            engine: TerminalEngineKind::Alacritty,
-            features: lapis_desktop::services::TerminalFeatureCaps {
-                kitty_graphics: false,
-                kitty_keyboard: true,
-                osc7501: true,
-            },
-            mouse_sgr_pixels: false,
-            max_sessions: MAX_TERMINAL_SESSIONS,
-        })
+        Ok(caps_for_engine(engine::resolve_engine(setting)?))
+    }
+}
+
+/// Protocol capabilities for one concrete engine kind.
+pub(crate) fn caps_for_engine(engine: TerminalEngineKind) -> TerminalCaps {
+    let graphics = engine == TerminalEngineKind::Ghostty;
+    TerminalCaps {
+        engine,
+        features: lapis_desktop::services::TerminalFeatureCaps {
+            kitty_graphics: graphics,
+            kitty_keyboard: true,
+            osc7501: true,
+        },
+        mouse_sgr_pixels: graphics,
+        max_sessions: MAX_TERMINAL_SESSIONS,
     }
 }
 
@@ -78,10 +91,12 @@ pub(crate) use stub::TerminalRuntime as TerminalManager;
 #[cfg(feature = "desktop")]
 mod desktop {
     use super::{
-        DEFAULT_CELL_H_PX, DEFAULT_CELL_W_PX, DEFAULT_COLS, DEFAULT_ROWS, MAX_TERMINAL_SESSIONS, alacritty,
-        discover, engine,
+        DEFAULT_CELL_H_PX, DEFAULT_CELL_W_PX, DEFAULT_COLS, DEFAULT_ROWS, MAX_TERMINAL_SESSIONS, discover,
+        engine,
     };
-    use lapis_desktop::services::{TerminalId, TerminalLaunchPreset, TerminalSnapshot, TerminalSpawnRequest};
+    use lapis_desktop::services::{
+        TerminalEngineKind, TerminalId, TerminalLaunchPreset, TerminalSnapshot, TerminalSpawnRequest,
+    };
     use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
     use std::collections::HashMap;
     use std::io::{Read, Write};
@@ -270,6 +285,7 @@ mod desktop {
     pub(super) struct Launch {
         pub(super) program: std::path::PathBuf,
         pub(super) args: Vec<String>,
+        pub(super) engine: TerminalEngineKind,
     }
 
     /// Open the PTY, spawn the child, and start the reader for one session.
@@ -291,15 +307,15 @@ mod desktop {
             .openpty(PtySize { rows, cols, pixel_width, pixel_height })
             .map_err(|e| format!("open pty: {e}"))?;
         let command = prepare_command(launch, &request.vault_root)?;
+        let temp_dir = discover::child_tmpdir(discover::data_dir().as_deref());
+        let mut worker = engine::make_worker(launch.engine, dims, request.scrollback, &temp_dir)?;
+        let _caps_used = worker.capabilities();
+        let _tick_used = worker.tick_animations(0);
+        let _kind_used = worker.engine_kind();
         let child = pair.slave.spawn_command(command).map_err(|e| format!("spawn terminal: {e}"))?;
         drop(pair.slave);
         let reader = pair.master.try_clone_reader().map_err(|e| format!("pty reader: {e}"))?;
         let writer = pair.master.take_writer().map_err(|e| format!("pty writer: {e}"))?;
-        let mut worker: Box<dyn engine::TerminalEngine + Send> =
-            Box::new(alacritty::AlacrittyEngine::new(cols, rows, request.scrollback.clamp(100, 50_000)));
-        let _caps_used = worker.capabilities();
-        let _tick_used = worker.tick_animations(0);
-        let _kind_used = worker.engine_kind();
         let engine = Arc::new(Mutex::new(worker));
         let writer = Arc::new(Mutex::new(writer));
         let pgid = pair.master.process_group_leader().or_else(|| child.process_id().map(|pid| pid as i32));
@@ -348,6 +364,21 @@ mod desktop {
         Ok(command)
     }
 
+    /// Build a KittyBrowser launch when both `kb` and Ghostty are available.
+    ///
+    /// # Errors
+    /// Returns an error when `kb` is missing or Ghostty is unavailable.
+    pub(super) fn kitty_launch(
+        kb: Option<std::path::PathBuf>,
+        resolved: TerminalEngineKind,
+    ) -> Result<Launch, String> {
+        let program = kb.ok_or_else(|| "KittyBrowser (`kb`) was not found in PATH".to_string())?;
+        if resolved != TerminalEngineKind::Ghostty {
+            return Err("KittyBrowser requires the Ghostty engine, which is unavailable".into());
+        }
+        Ok(Launch { program, args: Vec::new(), engine: TerminalEngineKind::Ghostty })
+    }
+
     /// Resolve the launch program and arguments from tools and presets.
     ///
     /// # Errors
@@ -356,19 +387,16 @@ mod desktop {
         request: &TerminalSpawnRequest,
         tools: &discover::Discoveries,
     ) -> Result<Launch, String> {
-        let _ignored = engine::resolve_engine(request.engine)?;
+        let resolved = engine::resolve_engine(request.engine)?;
         if request.preset == TerminalLaunchPreset::KittyBrowser {
-            if tools.kb.is_none() {
-                return Err("KittyBrowser (`kb`) was not found in PATH".into());
-            }
-            return Err("KittyBrowser requires the Ghostty engine, which is wired in G3".into());
+            return kitty_launch(tools.kb.clone(), resolved);
         }
         let slug = discover::herdr_session_slug(Path::new(&request.vault_root));
         if let Some(mux) = discover::mux_command(request.preset, request.mux, tools, &slug) {
-            return Ok(Launch { program: mux.program, args: mux.args });
+            return Ok(Launch { program: mux.program, args: mux.args, engine: resolved });
         }
         let program = preset_program(request.preset, tools, request.shell.as_deref())?;
-        Ok(Launch { program, args: Vec::new() })
+        Ok(Launch { program, args: Vec::new(), engine: resolved })
     }
 
     /// # Errors
@@ -506,5 +534,8 @@ mod stub {
     }
 }
 
+#[cfg(test)]
+#[path = "ghostty_fake.rs"]
+mod ghostty_fake;
 #[cfg(test)]
 mod tests;
