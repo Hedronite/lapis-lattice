@@ -46,7 +46,14 @@ pub fn caps_for_setting(setting: TerminalEngineKind) -> Result<TerminalCaps, Str
     #[cfg(feature = "desktop")]
     {
         let _ = engine::resolve_engine(setting)?;
-        Ok(engine::alacritty_caps(MAX_TERMINAL_SESSIONS))
+        Ok(TerminalCaps {
+            engine: TerminalEngineKind::Alacritty,
+            kitty_graphics: false,
+            kitty_keyboard: true,
+            osc7501: true,
+            mouse_sgr_pixels: false,
+            max_sessions: MAX_TERMINAL_SESSIONS,
+        })
     }
 }
 
