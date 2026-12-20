@@ -22,23 +22,63 @@ use super::osc7501::Osc7501Parser;
 
 const DEFAULT_FG: TerminalColor = TerminalColor::new(216, 222, 233);
 const DEFAULT_BG: TerminalColor = TerminalColor::new(30, 31, 41);
-const ANSI: [TerminalColor; 16] = [
-    TerminalColor::new(0, 0, 0),
-    TerminalColor::new(205, 49, 49),
-    TerminalColor::new(13, 188, 121),
-    TerminalColor::new(229, 229, 16),
-    TerminalColor::new(36, 114, 200),
-    TerminalColor::new(188, 63, 188),
-    TerminalColor::new(17, 168, 205),
-    TerminalColor::new(229, 229, 229),
-    TerminalColor::new(102, 102, 102),
-    TerminalColor::new(241, 76, 76),
-    TerminalColor::new(35, 209, 139),
-    TerminalColor::new(245, 245, 67),
-    TerminalColor::new(59, 142, 234),
-    TerminalColor::new(214, 112, 214),
-    TerminalColor::new(41, 184, 219),
-    TerminalColor::new(255, 255, 255),
+
+#[rustfmt::skip]
+const PALETTE: [TerminalColor; 269] = [
+    TerminalColor::new(0, 0, 0), TerminalColor::new(205, 49, 49), TerminalColor::new(13, 188, 121), TerminalColor::new(229, 229, 16), TerminalColor::new(36, 114, 200),
+    TerminalColor::new(188, 63, 188), TerminalColor::new(17, 168, 205), TerminalColor::new(229, 229, 229), TerminalColor::new(102, 102, 102), TerminalColor::new(241, 76, 76),
+    TerminalColor::new(35, 209, 139), TerminalColor::new(245, 245, 67), TerminalColor::new(59, 142, 234), TerminalColor::new(214, 112, 214), TerminalColor::new(41, 184, 219),
+    TerminalColor::new(255, 255, 255), TerminalColor::new(0, 0, 0), TerminalColor::new(0, 0, 95), TerminalColor::new(0, 0, 135), TerminalColor::new(0, 0, 175),
+    TerminalColor::new(0, 0, 215), TerminalColor::new(0, 0, 255), TerminalColor::new(0, 95, 0), TerminalColor::new(0, 95, 95), TerminalColor::new(0, 95, 135),
+    TerminalColor::new(0, 95, 175), TerminalColor::new(0, 95, 215), TerminalColor::new(0, 95, 255), TerminalColor::new(0, 135, 0), TerminalColor::new(0, 135, 95),
+    TerminalColor::new(0, 135, 135), TerminalColor::new(0, 135, 175), TerminalColor::new(0, 135, 215), TerminalColor::new(0, 135, 255), TerminalColor::new(0, 175, 0),
+    TerminalColor::new(0, 175, 95), TerminalColor::new(0, 175, 135), TerminalColor::new(0, 175, 175), TerminalColor::new(0, 175, 215), TerminalColor::new(0, 175, 255),
+    TerminalColor::new(0, 215, 0), TerminalColor::new(0, 215, 95), TerminalColor::new(0, 215, 135), TerminalColor::new(0, 215, 175), TerminalColor::new(0, 215, 215),
+    TerminalColor::new(0, 215, 255), TerminalColor::new(0, 255, 0), TerminalColor::new(0, 255, 95), TerminalColor::new(0, 255, 135), TerminalColor::new(0, 255, 175),
+    TerminalColor::new(0, 255, 215), TerminalColor::new(0, 255, 255), TerminalColor::new(95, 0, 0), TerminalColor::new(95, 0, 95), TerminalColor::new(95, 0, 135),
+    TerminalColor::new(95, 0, 175), TerminalColor::new(95, 0, 215), TerminalColor::new(95, 0, 255), TerminalColor::new(95, 95, 0), TerminalColor::new(95, 95, 95),
+    TerminalColor::new(95, 95, 135), TerminalColor::new(95, 95, 175), TerminalColor::new(95, 95, 215), TerminalColor::new(95, 95, 255), TerminalColor::new(95, 135, 0),
+    TerminalColor::new(95, 135, 95), TerminalColor::new(95, 135, 135), TerminalColor::new(95, 135, 175), TerminalColor::new(95, 135, 215), TerminalColor::new(95, 135, 255),
+    TerminalColor::new(95, 175, 0), TerminalColor::new(95, 175, 95), TerminalColor::new(95, 175, 135), TerminalColor::new(95, 175, 175), TerminalColor::new(95, 175, 215),
+    TerminalColor::new(95, 175, 255), TerminalColor::new(95, 215, 0), TerminalColor::new(95, 215, 95), TerminalColor::new(95, 215, 135), TerminalColor::new(95, 215, 175),
+    TerminalColor::new(95, 215, 215), TerminalColor::new(95, 215, 255), TerminalColor::new(95, 255, 0), TerminalColor::new(95, 255, 95), TerminalColor::new(95, 255, 135),
+    TerminalColor::new(95, 255, 175), TerminalColor::new(95, 255, 215), TerminalColor::new(95, 255, 255), TerminalColor::new(135, 0, 0), TerminalColor::new(135, 0, 95),
+    TerminalColor::new(135, 0, 135), TerminalColor::new(135, 0, 175), TerminalColor::new(135, 0, 215), TerminalColor::new(135, 0, 255), TerminalColor::new(135, 95, 0),
+    TerminalColor::new(135, 95, 95), TerminalColor::new(135, 95, 135), TerminalColor::new(135, 95, 175), TerminalColor::new(135, 95, 215), TerminalColor::new(135, 95, 255),
+    TerminalColor::new(135, 135, 0), TerminalColor::new(135, 135, 95), TerminalColor::new(135, 135, 135), TerminalColor::new(135, 135, 175), TerminalColor::new(135, 135, 215),
+    TerminalColor::new(135, 135, 255), TerminalColor::new(135, 175, 0), TerminalColor::new(135, 175, 95), TerminalColor::new(135, 175, 135), TerminalColor::new(135, 175, 175),
+    TerminalColor::new(135, 175, 215), TerminalColor::new(135, 175, 255), TerminalColor::new(135, 215, 0), TerminalColor::new(135, 215, 95), TerminalColor::new(135, 215, 135),
+    TerminalColor::new(135, 215, 175), TerminalColor::new(135, 215, 215), TerminalColor::new(135, 215, 255), TerminalColor::new(135, 255, 0), TerminalColor::new(135, 255, 95),
+    TerminalColor::new(135, 255, 135), TerminalColor::new(135, 255, 175), TerminalColor::new(135, 255, 215), TerminalColor::new(135, 255, 255), TerminalColor::new(175, 0, 0),
+    TerminalColor::new(175, 0, 95), TerminalColor::new(175, 0, 135), TerminalColor::new(175, 0, 175), TerminalColor::new(175, 0, 215), TerminalColor::new(175, 0, 255),
+    TerminalColor::new(175, 95, 0), TerminalColor::new(175, 95, 95), TerminalColor::new(175, 95, 135), TerminalColor::new(175, 95, 175), TerminalColor::new(175, 95, 215),
+    TerminalColor::new(175, 95, 255), TerminalColor::new(175, 135, 0), TerminalColor::new(175, 135, 95), TerminalColor::new(175, 135, 135), TerminalColor::new(175, 135, 175),
+    TerminalColor::new(175, 135, 215), TerminalColor::new(175, 135, 255), TerminalColor::new(175, 175, 0), TerminalColor::new(175, 175, 95), TerminalColor::new(175, 175, 135),
+    TerminalColor::new(175, 175, 175), TerminalColor::new(175, 175, 215), TerminalColor::new(175, 175, 255), TerminalColor::new(175, 215, 0), TerminalColor::new(175, 215, 95),
+    TerminalColor::new(175, 215, 135), TerminalColor::new(175, 215, 175), TerminalColor::new(175, 215, 215), TerminalColor::new(175, 215, 255), TerminalColor::new(175, 255, 0),
+    TerminalColor::new(175, 255, 95), TerminalColor::new(175, 255, 135), TerminalColor::new(175, 255, 175), TerminalColor::new(175, 255, 215), TerminalColor::new(175, 255, 255),
+    TerminalColor::new(215, 0, 0), TerminalColor::new(215, 0, 95), TerminalColor::new(215, 0, 135), TerminalColor::new(215, 0, 175), TerminalColor::new(215, 0, 215),
+    TerminalColor::new(215, 0, 255), TerminalColor::new(215, 95, 0), TerminalColor::new(215, 95, 95), TerminalColor::new(215, 95, 135), TerminalColor::new(215, 95, 175),
+    TerminalColor::new(215, 95, 215), TerminalColor::new(215, 95, 255), TerminalColor::new(215, 135, 0), TerminalColor::new(215, 135, 95), TerminalColor::new(215, 135, 135),
+    TerminalColor::new(215, 135, 175), TerminalColor::new(215, 135, 215), TerminalColor::new(215, 135, 255), TerminalColor::new(215, 175, 0), TerminalColor::new(215, 175, 95),
+    TerminalColor::new(215, 175, 135), TerminalColor::new(215, 175, 175), TerminalColor::new(215, 175, 215), TerminalColor::new(215, 175, 255), TerminalColor::new(215, 215, 0),
+    TerminalColor::new(215, 215, 95), TerminalColor::new(215, 215, 135), TerminalColor::new(215, 215, 175), TerminalColor::new(215, 215, 215), TerminalColor::new(215, 215, 255),
+    TerminalColor::new(215, 255, 0), TerminalColor::new(215, 255, 95), TerminalColor::new(215, 255, 135), TerminalColor::new(215, 255, 175), TerminalColor::new(215, 255, 215),
+    TerminalColor::new(215, 255, 255), TerminalColor::new(255, 0, 0), TerminalColor::new(255, 0, 95), TerminalColor::new(255, 0, 135), TerminalColor::new(255, 0, 175),
+    TerminalColor::new(255, 0, 215), TerminalColor::new(255, 0, 255), TerminalColor::new(255, 95, 0), TerminalColor::new(255, 95, 95), TerminalColor::new(255, 95, 135),
+    TerminalColor::new(255, 95, 175), TerminalColor::new(255, 95, 215), TerminalColor::new(255, 95, 255), TerminalColor::new(255, 135, 0), TerminalColor::new(255, 135, 95),
+    TerminalColor::new(255, 135, 135), TerminalColor::new(255, 135, 175), TerminalColor::new(255, 135, 215), TerminalColor::new(255, 135, 255), TerminalColor::new(255, 175, 0),
+    TerminalColor::new(255, 175, 95), TerminalColor::new(255, 175, 135), TerminalColor::new(255, 175, 175), TerminalColor::new(255, 175, 215), TerminalColor::new(255, 175, 255),
+    TerminalColor::new(255, 215, 0), TerminalColor::new(255, 215, 95), TerminalColor::new(255, 215, 135), TerminalColor::new(255, 215, 175), TerminalColor::new(255, 215, 215),
+    TerminalColor::new(255, 215, 255), TerminalColor::new(255, 255, 0), TerminalColor::new(255, 255, 95), TerminalColor::new(255, 255, 135), TerminalColor::new(255, 255, 175),
+    TerminalColor::new(255, 255, 215), TerminalColor::new(255, 255, 255), TerminalColor::new(8, 8, 8), TerminalColor::new(18, 18, 18), TerminalColor::new(28, 28, 28),
+    TerminalColor::new(38, 38, 38), TerminalColor::new(48, 48, 48), TerminalColor::new(58, 58, 58), TerminalColor::new(68, 68, 68), TerminalColor::new(78, 78, 78),
+    TerminalColor::new(88, 88, 88), TerminalColor::new(98, 98, 98), TerminalColor::new(108, 108, 108), TerminalColor::new(118, 118, 118), TerminalColor::new(128, 128, 128),
+    TerminalColor::new(138, 138, 138), TerminalColor::new(148, 148, 148), TerminalColor::new(158, 158, 158), TerminalColor::new(168, 168, 168), TerminalColor::new(178, 178, 178),
+    TerminalColor::new(188, 188, 188), TerminalColor::new(198, 198, 198), TerminalColor::new(208, 208, 208), TerminalColor::new(218, 218, 218), TerminalColor::new(228, 228, 228),
+    TerminalColor::new(238, 238, 238), TerminalColor::new(216, 222, 233), TerminalColor::new(30, 31, 41), TerminalColor::new(216, 222, 233), TerminalColor::new(0, 0, 0),
+    TerminalColor::new(102, 24, 24), TerminalColor::new(6, 94, 60), TerminalColor::new(114, 114, 8), TerminalColor::new(18, 57, 100), TerminalColor::new(94, 31, 94),
+    TerminalColor::new(8, 84, 102), TerminalColor::new(114, 114, 114), TerminalColor::new(216, 222, 233), TerminalColor::new(108, 111, 116),
 ];
 
 type ColorFormatter = Arc<dyn Fn(Rgb) -> String + Send + Sync + 'static>;
@@ -274,31 +314,31 @@ fn palette_color(index: usize, colors: &Colors) -> TerminalColor {
     if let Some(rgb) = colors[index] {
         return TerminalColor::new(rgb.r, rgb.g, rgb.b);
     }
-    match index {
-        0..=15 => ANSI.get(index).copied().unwrap_or(DEFAULT_FG),
-        16..=231 => {
-            let levels = [0u8, 95, 135, 175, 215, 255];
-            let n = index - 16;
-            let level = |slot: usize| levels.get(slot).copied().unwrap_or(0);
-            TerminalColor::new(level(n / 36), level((n % 36) / 6), level(n % 6))
-        }
-        232..=255 => {
-            let value = u8::try_from(8 + (index - 232) * 10).unwrap_or(u8::MAX);
-            TerminalColor::new(value, value, value)
-        }
-        257 => DEFAULT_BG,
-        259..=266 => {
-            let base = ANSI.get(index - 259).copied().unwrap_or(DEFAULT_FG);
-            TerminalColor::new(base.r / 2, base.g / 2, base.b / 2)
-        }
-        268 => TerminalColor::new(DEFAULT_FG.r / 2, DEFAULT_FG.g / 2, DEFAULT_FG.b / 2),
-        _ => DEFAULT_FG,
-    }
+    PALETTE.get(index).copied().unwrap_or(DEFAULT_FG)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ANSI: [TerminalColor; 16] = [
+        TerminalColor::new(0, 0, 0),
+        TerminalColor::new(205, 49, 49),
+        TerminalColor::new(13, 188, 121),
+        TerminalColor::new(229, 229, 16),
+        TerminalColor::new(36, 114, 200),
+        TerminalColor::new(188, 63, 188),
+        TerminalColor::new(17, 168, 205),
+        TerminalColor::new(229, 229, 229),
+        TerminalColor::new(102, 102, 102),
+        TerminalColor::new(241, 76, 76),
+        TerminalColor::new(35, 209, 139),
+        TerminalColor::new(245, 245, 67),
+        TerminalColor::new(59, 142, 234),
+        TerminalColor::new(214, 112, 214),
+        TerminalColor::new(41, 184, 219),
+        TerminalColor::new(255, 255, 255),
+    ];
 
     /// # Panics
     /// Panics when snapshot assertions fail.

@@ -285,22 +285,24 @@ fn tar_kind(line: &str) -> Result<u8, String> {
 /// Returns an error when validation, I/O, or an external command fails.
 fn validate_name(name: &str) -> Result<&str, String> {
     let clean = name.trim_end_matches('/');
-    let safe = !clean.is_empty()
-        && !name.starts_with('/')
-        && !name.contains('\\')
-        && !name.contains('\0')
-        && clean.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
-    if safe { Ok(clean) } else { Err(format!("unsafe tar path: {name:?}")) }
+    if clean.is_empty() || name.starts_with('/') || name.contains('\\') || name.contains('\0') {
+        return Err(format!("unsafe tar path: {name:?}"));
+    }
+    for part in clean.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(format!("unsafe tar path: {name:?}"));
+        }
+    }
+    Ok(clean)
 }
 
 /// # Errors
 /// Returns an error when validation, I/O, or an external command fails.
 fn set_tar_root(root: &mut Option<String>, candidate: &str) -> Result<(), String> {
-    let safe = !candidate.is_empty()
-        && candidate != "."
-        && candidate != ".."
-        && candidate.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    if !safe {
+    if candidate.is_empty() || candidate == "." || candidate == ".." {
+        return Err(format!("unsafe tar root: {candidate:?}"));
+    }
+    if !candidate.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) {
         return Err(format!("unsafe tar root: {candidate:?}"));
     }
     match root {

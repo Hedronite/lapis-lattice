@@ -112,8 +112,13 @@ mod desktop {
         /// # Errors
         /// Returns an error for zero dimensions or a failed PTY resize.
         fn resize(&mut self, cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> Result<(), String> {
-            validate_resize(cols, rows, cell_w, cell_h)?;
-            let (pixel_width, pixel_height) = pixel_dims(cols, rows, cell_w, cell_h);
+            if [cols, rows, cell_w, cell_h].contains(&0) {
+                return Err("terminal resize requires non-zero cols, rows, and cell pixels".into());
+            }
+            let pixel_width =
+                u16::try_from(u32::from(cols).saturating_mul(u32::from(cell_w))).unwrap_or(u16::MAX);
+            let pixel_height =
+                u16::try_from(u32::from(rows).saturating_mul(u32::from(cell_h))).unwrap_or(u16::MAX);
             let pty_size = PtySize { rows, cols, pixel_width, pixel_height };
             self.master.resize(pty_size).map_err(|e| format!("terminal resize: {e}"))?;
             let responses = {
@@ -191,8 +196,11 @@ mod desktop {
             }
             engine::resolve_engine(request.engine)?;
             let launch = resolve_launch(request, &discover::discover_all())?;
-            let dims = normalized_size(request);
-            let session = open_session(request, &launch, dims)?;
+            let cols = if request.cols == 0 { DEFAULT_COLS } else { request.cols };
+            let rows = if request.rows == 0 { DEFAULT_ROWS } else { request.rows };
+            let cell_w = if request.cell_width_px == 0 { DEFAULT_CELL_W_PX } else { request.cell_width_px };
+            let cell_h = if request.cell_height_px == 0 { DEFAULT_CELL_H_PX } else { request.cell_height_px };
+            let session = open_session(request, &launch, (cols, rows, cell_w, cell_h))?;
             self.next_id = self.next_id.saturating_add(1);
             let id = TerminalId(self.next_id);
             self.sessions.insert(id, session);
@@ -281,7 +289,10 @@ mod desktop {
         dims: (u16, u16, u16, u16),
     ) -> Result<Session, String> {
         let (cols, rows, cell_w, cell_h) = dims;
-        let (pixel_width, pixel_height) = pixel_dims(cols, rows, cell_w, cell_h);
+        let pixel_width =
+            u16::try_from(u32::from(cols).saturating_mul(u32::from(cell_w))).unwrap_or(u16::MAX);
+        let pixel_height =
+            u16::try_from(u32::from(rows).saturating_mul(u32::from(cell_h))).unwrap_or(u16::MAX);
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize { rows, cols, pixel_width, pixel_height })
@@ -341,10 +352,6 @@ mod desktop {
         Ok(command)
     }
 
-    /// Start the background PTY reader thread.
-    ///
-    /// # Errors
-    /// Returns an error when the OS refuses to spawn the reader thread.
     /// Resolve the launch program and arguments from tools and presets.
     ///
     /// # Errors
@@ -394,31 +401,6 @@ mod desktop {
         }
         let env_shell = std::env::var_os("SHELL");
         discover::choose_shell(shell, tools, env_shell.as_deref())
-    }
-
-    fn normalized_size(request: &TerminalSpawnRequest) -> (u16, u16, u16, u16) {
-        let cols = if request.cols == 0 { DEFAULT_COLS } else { request.cols };
-        let rows = if request.rows == 0 { DEFAULT_ROWS } else { request.rows };
-        let cell_w = if request.cell_width_px == 0 { DEFAULT_CELL_W_PX } else { request.cell_width_px };
-        let cell_h = if request.cell_height_px == 0 { DEFAULT_CELL_H_PX } else { request.cell_height_px };
-        (cols, rows, cell_w, cell_h)
-    }
-
-    /// Require non-zero grid and cell dimensions for resize.
-    ///
-    /// # Errors
-    /// Returns an error when any dimension is zero.
-    fn validate_resize(cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> Result<(), String> {
-        if [cols, rows, cell_w, cell_h].contains(&0) {
-            return Err("terminal resize requires non-zero cols, rows, and cell pixels".into());
-        }
-        Ok(())
-    }
-
-    fn pixel_dims(cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> (u16, u16) {
-        let width = u32::from(cols).saturating_mul(u32::from(cell_w));
-        let height = u32::from(rows).saturating_mul(u32::from(cell_h));
-        (u16::try_from(width).unwrap_or(u16::MAX), u16::try_from(height).unwrap_or(u16::MAX))
     }
 
     fn reader_loop(
