@@ -50,6 +50,7 @@ mod tests {
 
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
+    #[cfg(feature = "desktop")]
     #[test]
     fn alacritty_caps_report_text_engine() {
         use crate::terminal::alacritty::AlacrittyEngine;

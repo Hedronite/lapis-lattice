@@ -57,12 +57,6 @@ pub fn caps_for_setting(setting: TerminalEngineKind) -> Result<TerminalCaps, Str
     }
 }
 
-/// Shared manager used by the desktop `Service` bridge.
-pub fn shared_manager() -> &'static Mutex<TerminalManager> {
-    static MANAGER: OnceLock<Mutex<TerminalManager>> = OnceLock::new();
-    MANAGER.get_or_init(|| Mutex::new(TerminalManager::new()))
-}
-
 /// Run one operation under the shared manager lock.
 ///
 /// # Errors
@@ -70,7 +64,9 @@ pub fn shared_manager() -> &'static Mutex<TerminalManager> {
 pub fn with_manager<T>(
     operation: impl FnOnce(&mut TerminalManager) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut guard = shared_manager().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    static MANAGER: OnceLock<Mutex<TerminalManager>> = OnceLock::new();
+    let manager = MANAGER.get_or_init(|| Mutex::new(TerminalManager::new()));
+    let mut guard = manager.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     operation(&mut guard)
 }
 
@@ -201,7 +197,6 @@ mod desktop {
             if self.sessions.len() >= MAX_TERMINAL_SESSIONS {
                 return Err(format!("terminal session limit reached ({MAX_TERMINAL_SESSIONS})"));
             }
-            engine::resolve_engine(request.engine)?;
             let launch = resolve_launch(request, &discover::discover_all())?;
             let cols = if request.cols == 0 { DEFAULT_COLS } else { request.cols };
             let rows = if request.rows == 0 { DEFAULT_ROWS } else { request.rows };
@@ -367,6 +362,7 @@ mod desktop {
         request: &TerminalSpawnRequest,
         tools: &discover::Discoveries,
     ) -> Result<Launch, String> {
+        let _ = engine::resolve_engine(request.engine)?;
         if request.preset == TerminalLaunchPreset::KittyBrowser {
             if tools.kb.is_none() {
                 return Err("KittyBrowser (`kb`) was not found in PATH".into());

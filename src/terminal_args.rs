@@ -6,7 +6,6 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use lapis_desktop::services::NuInstallResult;
 
 use crate::error::{LapisError, Result};
 use crate::terminal::install_nu::{NuInstallOptions, install_nu};
@@ -42,26 +41,13 @@ pub struct TerminalInstallNuArgs {
 /// # Errors
 /// Returns a usage error when the explicit install fails.
 pub(crate) fn run(args: &TerminalArgs) -> Result<()> {
-    match &args.command {
-        TerminalCommand::InstallNu(install) => run_install(install),
-    }
-}
-
-/// Install with the explicit CLI options.
-///
-/// # Errors
-/// Returns a usage error when the install fails.
-fn run_install(args: &TerminalInstallNuArgs) -> Result<()> {
+    let TerminalCommand::InstallNu(install) = &args.command;
     let options =
-        NuInstallOptions { dest_dir: args.dest_dir.clone(), archive_file: args.archive_file.clone() };
+        NuInstallOptions { dest_dir: install.dest_dir.clone(), archive_file: install.archive_file.clone() };
     let installed = install_nu(&options).map_err(LapisError::Usage)?;
-    print_result(&installed);
-    Ok(())
-}
-
-fn print_result(installed: &NuInstallResult) {
     println!("installed nu {} at {}", installed.version, installed.path);
     println!("sha256: {}", installed.sha256);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -100,17 +86,13 @@ mod tests {
     #[test]
     fn missing_archive_fails_closed_and_prints_results() {
         let root = std::env::temp_dir().join(format!("lapis-terminal-args-{}-missing", std::process::id()));
-        let args = TerminalInstallNuArgs {
-            dest_dir: Some(root.clone()),
-            archive_file: Some(root.join("absent.tar.gz")),
+        let args = TerminalArgs {
+            command: TerminalCommand::InstallNu(TerminalInstallNuArgs {
+                dest_dir: Some(root.clone()),
+                archive_file: Some(root.join("absent.tar.gz")),
+            }),
         };
-        assert_eq!(run_install(&args).expect_err("missing archive").exit_code(), 1);
+        assert_eq!(run(&args).expect_err("missing archive").exit_code(), 1);
         assert!(!root.exists());
-        print_result(&NuInstallResult {
-            path: "/tmp/nu".into(),
-            version: "0.118.0".into(),
-            sha256: "abc".into(),
-            signed: false,
-        });
     }
 }

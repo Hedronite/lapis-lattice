@@ -96,23 +96,18 @@ fn search_dirs(path_var: Option<&OsStr>, home: Option<&Path>, macos: bool) -> Ve
     dirs
 }
 
-/// Find one executable in explicit directories.
-pub fn find_in(dirs: &[PathBuf], program: &str) -> Option<PathBuf> {
-    dirs.iter().map(|dir| dir.join(program)).find(|candidate| is_executable(candidate))
-}
-
 /// Discover all supported terminal tools under explicit directories. `nu` uses
 /// the trailing `<data_dir>/lapis/bin` directory only as its last fallback.
 pub fn discover_in(dirs: &[PathBuf], data_dir: Option<&Path>) -> Discoveries {
-    let nu = find_in(dirs, "nu")
-        .or_else(|| data_dir.map(|d| d.join("bin").join("nu")).filter(|p| is_executable(p)));
+    let find = |program: &str| dirs.iter().map(|dir| dir.join(program)).find(|p| is_executable(p));
+    let nu = find("nu").or_else(|| data_dir.map(|d| d.join("bin").join("nu")).filter(|p| is_executable(p)));
     Discoveries {
-        fish: find_in(dirs, "fish"),
+        fish: find("fish"),
         nu,
-        herdr: find_in(dirs, "herdr"),
-        zellij: find_in(dirs, "zellij"),
-        rex: find_in(dirs, "rex"),
-        kb: find_in(dirs, "kb"),
+        herdr: find("herdr"),
+        zellij: find("zellij"),
+        rex: find("rex"),
+        kb: find("kb"),
     }
 }
 
@@ -189,7 +184,7 @@ pub fn herdr_session_slug(vault: &Path) -> String {
         }
     }
     let mut trimmed: String = slug.trim_matches(['.', '-', '_']).chars().take(32).collect();
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+    if trimmed.is_empty() {
         trimmed = "vault".into();
     }
     let mut hash = String::new();
@@ -197,11 +192,6 @@ pub fn herdr_session_slug(vault: &Path) -> String {
         hash.push_str(&format!("{byte:02x}"));
     }
     format!("lapis-{trimmed}-{hash}")
-}
-
-/// True when `key` is any inherited Herdr pane/session variable.
-pub fn is_herdr_env_key(key: &OsStr) -> bool {
-    key.to_string_lossy().starts_with("HERDR_")
 }
 
 fn inherited_value<'a>(inherited: &'a [(OsString, OsString)], key: &str) -> Option<&'a OsStr> {
@@ -220,20 +210,12 @@ fn child_path(inherited: &[(OsString, OsString)], data_dir: Option<&Path>) -> Os
     std::env::join_paths(dirs).unwrap_or_default()
 }
 
-/// The private temp dir exported as `TMPDIR` to child programs.
-pub fn child_tmpdir(data_dir: Option<&Path>) -> PathBuf {
-    data_dir.map(|dir| dir.join("tmp")).unwrap_or_else(std::env::temp_dir)
-}
-
 #[cfg(feature = "desktop")]
 pub use command_env::apply_child_env;
 
 #[cfg(feature = "desktop")]
 mod command_env {
-    use super::{
-        CHILD_COLORTERM, CHILD_TERM, DEFAULT_LANG, HERDR_ENV_KEYS, child_path, child_tmpdir, inherited_value,
-        is_herdr_env_key,
-    };
+    use super::{CHILD_COLORTERM, CHILD_TERM, DEFAULT_LANG, HERDR_ENV_KEYS, child_path, inherited_value};
     use portable_pty::CommandBuilder;
     use std::ffi::{OsStr, OsString};
     use std::path::Path;
@@ -246,7 +228,7 @@ mod command_env {
         data_dir: Option<&Path>,
     ) {
         for (key, _) in inherited {
-            if is_herdr_env_key(key.as_os_str()) {
+            if key.to_string_lossy().starts_with("HERDR_") {
                 cmd.env_remove(key);
             }
         }
@@ -260,7 +242,8 @@ mod command_env {
             .unwrap_or_else(|| OsStr::new(DEFAULT_LANG));
         cmd.env("LANG", lang);
         cmd.env("PATH", child_path(inherited, data_dir));
-        cmd.env("TMPDIR", child_tmpdir(data_dir));
+        let tmp = data_dir.map(|dir| dir.join("tmp")).unwrap_or_else(std::env::temp_dir);
+        cmd.env("TMPDIR", tmp);
     }
 }
 
@@ -386,7 +369,8 @@ mod tests {
         assert_eq!(found.rex, Some(bin.join("rex")));
         assert_eq!(found.kb, Some(bin.join("kb")));
         assert!(!is_executable(&bin.join("not-exec")));
-        assert!(find_in(&dirs, "absent").is_none());
+        let empty: Vec<PathBuf> = Vec::new();
+        assert!(discover_in(&empty, None).kb.is_none());
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
@@ -476,16 +460,12 @@ mod tests {
             (OsString::from("HERDR_ENV"), OsString::from("1")),
             (OsString::from("HERDR_CUSTOM"), OsString::from("x")),
         ];
-        assert!(is_herdr_env_key(OsStr::new("HERDR_ENV")));
-        assert!(!is_herdr_env_key(OsStr::new("HEDRON")));
         let data = Path::new("/data/lapis");
         let path = child_path(&inherited, Some(data));
         let list: Vec<PathBuf> = std::env::split_paths(&path).collect();
         assert_eq!(list.first(), Some(&PathBuf::from("/usr/bin")));
         assert_eq!(list.last(), Some(&data.join("bin")));
         assert!(list.contains(&PathBuf::from("/opt/homebrew/bin")) || !cfg!(target_os = "macos"));
-        assert_eq!(child_tmpdir(Some(data)), data.join("tmp"));
-        assert_eq!(child_tmpdir(None), std::env::temp_dir());
     }
 
     #[test]
@@ -552,5 +532,6 @@ mod tests {
         let inherited = vec![(OsString::from("LANG"), OsString::from("fr_FR.UTF-8"))];
         apply_child_env(&mut cmd, &inherited, None);
         assert_eq!(cmd.get_env("LANG"), Some(OsStr::new("fr_FR.UTF-8")));
+        assert_eq!(cmd.get_env("TMPDIR"), Some(std::env::temp_dir().as_os_str()));
     }
 }

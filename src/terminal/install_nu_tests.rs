@@ -261,3 +261,52 @@ fn smoke_and_tool_failures_are_reported_with_context() {
     assert!(error.contains("probe fail") && error.contains("nope"), "{error}");
     fs::remove_dir_all(dir).expect("cleanup");
 }
+
+#[test]
+#[expect(clippy::missing_panics_doc, reason = "test assertions")]
+fn entry_validation_and_finish_guards_are_covered() {
+    let mut root = None;
+    let mut seen = Seen::default();
+    let file = "-rw-r--r-- 0 0 1 Dec 19 00:00 root/nu";
+    let license_line = "-rw-r--r-- 0 0 1 Dec 19 00:00 root/LICENSE";
+    let dir = "drwxr-xr-x 0 0 0 Dec 19 00:00 root/sub/";
+    assert!(validate_entry(&mut root, &mut seen, "root/nu", file).is_ok());
+    assert!(validate_entry(&mut root, &mut seen, "root/nu", file).expect_err("dup nu").contains("duplicate"));
+    assert!(validate_entry(&mut root, &mut seen, "root/LICENSE", license_line).is_ok());
+    assert!(
+        validate_entry(&mut root, &mut seen, "root/LICENSE", license_line)
+            .expect_err("dup license")
+            .contains("duplicate")
+    );
+    assert!(
+        validate_entry(&mut root, &mut seen, "root/README", "-rw-r--r-- 0 0 0 Dec 19 00:00 root/README")
+            .is_ok()
+    );
+    assert!(
+        validate_entry(&mut root, &mut seen, "root/sub/file", file)
+            .expect_err("nested file")
+            .contains("allowlisted")
+    );
+    assert!(validate_entry(&mut root, &mut seen, "nu", file).expect_err("no root").contains("allowlisted"));
+    assert!(
+        validate_entry(&mut root, &mut seen, "root/sub/", dir).expect_err("nested dir").contains("directory")
+    );
+    assert_eq!(
+        finish_archive(Some("root".into()), Seen { nu: true, license: true }).expect("complete"),
+        "root"
+    );
+    assert!(finish_archive(None, Seen::default()).expect_err("empty").contains("empty"));
+    assert!(
+        finish_archive(Some("root".into()), Seen::default()).expect_err("missing both").contains("missing")
+    );
+    assert!(
+        finish_archive(Some("root".into()), Seen { nu: true, license: false })
+            .expect_err("missing license")
+            .contains("missing")
+    );
+    assert!(
+        finish_archive(Some("root".into()), Seen { nu: false, license: true })
+            .expect_err("missing nu")
+            .contains("missing")
+    );
+}

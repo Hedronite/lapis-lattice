@@ -107,46 +107,65 @@ pub(crate) fn install_from_archive(
     let digest = verify_sha256(archive, expected_sha256)?;
     let root = validate_archive(archive)?;
     let stage = Stage::new(dest, ".nu-stage-")?;
+    let macos = cfg!(target_os = "macos");
+    prepare_staged(archive, &stage.0, &root, macos)?;
+    let version = smoke_version(&stage.0.join("nu"))?;
+    publish(dest, &stage.0, version, digest, macos)
+}
+
+/// # Errors
+/// Returns an error when extraction, permissions, or macOS signing fails.
+fn prepare_staged(archive: &Path, stage: &Path, root: &str, macos: bool) -> Result<(), String> {
     let nu_member = format!("{root}/nu");
     let license_member = format!("{root}/LICENSE");
     let args = [
         OsStr::new("-xzf"),
         archive.as_os_str(),
         OsStr::new("-C"),
-        stage.0.as_os_str(),
+        stage.as_os_str(),
         OsStr::new("--strip-components=1"),
         OsStr::new("--"),
         OsStr::new(nu_member.as_str()),
         OsStr::new(license_member.as_str()),
     ];
     let _ = run_tool("tar", &args, "tar extract")?;
-    let staged_nu = stage.0.join("nu");
+    let staged_nu = stage.join("nu");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&staged_nu, fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("chmod {}: {e}", staged_nu.display()))?;
     }
-    let macos = cfg!(target_os = "macos");
     if macos {
         let sign = [OsStr::new("--force"), OsStr::new("--sign"), OsStr::new("-"), staged_nu.as_os_str()];
         let _ = run_tool("codesign", &sign, "codesign --force --sign -")?;
         let verify = [OsStr::new("--verify"), OsStr::new("--strict"), staged_nu.as_os_str()];
         let _ = run_tool("codesign", &verify, "codesign --verify --strict")?;
     }
-    let version = smoke_version(&staged_nu)?;
+    Ok(())
+}
+
+/// # Errors
+/// Returns an error when destination directories or renames fail.
+fn publish(
+    dest: &Path,
+    stage: &Path,
+    version: String,
+    digest: String,
+    signed: bool,
+) -> Result<NuInstallResult, String> {
     let bin_dir = dest.join("bin");
     let license_dir = dest.join("nu");
     fs::create_dir_all(&bin_dir).map_err(|e| format!("create {}: {e}", bin_dir.display()))?;
     fs::create_dir_all(&license_dir).map_err(|e| format!("create {}: {e}", license_dir.display()))?;
     let final_nu = bin_dir.join("nu");
     let final_license = license_dir.join("LICENSE");
-    fs::rename(&staged_nu, &final_nu).map_err(|e| format!("install {}: {e}", final_nu.display()))?;
-    if let Err(e) = fs::rename(stage.0.join("LICENSE"), &final_license) {
+    fs::rename(stage.join("nu"), &final_nu).map_err(|e| format!("install {}: {e}", final_nu.display()))?;
+    if let Err(e) = fs::rename(stage.join("LICENSE"), &final_license) {
         let _ = fs::remove_file(&final_nu);
         return Err(format!("install {}: {e}", final_license.display()));
     }
-    Ok(NuInstallResult { path: final_nu.display().to_string(), version, sha256: digest, signed: macos })
+    Ok(NuInstallResult { path: final_nu.display().to_string(), version, sha256: digest, signed })
 }
 
 /// # Errors
@@ -227,38 +246,68 @@ fn validate_archive(path: &Path) -> Result<String, String> {
         return Err(format!("tar listing mismatch for {}", path.display()));
     }
     let mut root: Option<String> = None;
-    let (mut has_nu, mut has_license) = (false, false);
+    let mut seen = Seen::default();
     for (index, raw) in names.iter().enumerate() {
         let line = verbose.get(index).copied().unwrap_or_default();
-        let kind = tar_kind(line)?;
-        let name = validate_name(raw)?;
-        if kind == b'd' {
-            if name.contains('/') {
-                return Err(format!("tar directory entry is not allowlisted: {name}"));
-            }
-            set_tar_root(&mut root, name)?;
-            continue;
-        }
-        let (entry_root, base) =
-            name.split_once('/').ok_or_else(|| format!("tar entry is not allowlisted: {name}"))?;
-        if base.contains('/') {
-            return Err(format!("tar entry is not allowlisted: {name}"));
-        }
-        set_tar_root(&mut root, entry_root)?;
-        if base == "nu" {
-            if has_nu {
-                return Err("tar archive contains duplicate nu".into());
-            }
-            has_nu = true;
-        } else if base == "LICENSE" {
-            if has_license {
-                return Err("tar archive contains duplicate LICENSE".into());
-            }
-            has_license = true;
-        }
+        validate_entry(&mut root, &mut seen, raw, line)?;
     }
-    let root = root.ok_or("tar archive is empty")?;
-    if !(has_nu && has_license) {
+    finish_archive(root, seen)
+}
+
+#[derive(Default)]
+struct Seen {
+    nu: bool,
+    license: bool,
+}
+
+/// # Errors
+/// Returns an error when validation, I/O, or an external command fails.
+fn validate_entry(
+    root: &mut Option<String>,
+    seen: &mut Seen,
+    raw: &str,
+    verbose: &str,
+) -> Result<(), String> {
+    let kind = tar_kind(verbose)?;
+    let name = validate_name(raw)?;
+    if kind != b'd' {
+        return validate_file_entry(root, seen, name);
+    }
+    if name.contains('/') {
+        return Err(format!("tar directory entry is not allowlisted: {name}"));
+    }
+    set_tar_root(root, name)
+}
+
+/// # Errors
+/// Returns an error when validation, I/O, or an external command fails.
+fn validate_file_entry(root: &mut Option<String>, seen: &mut Seen, name: &str) -> Result<(), String> {
+    let Some((entry_root, base)) = name.split_once('/') else {
+        return Err(format!("tar entry is not allowlisted: {name}"));
+    };
+    if base.contains('/') {
+        return Err(format!("tar entry is not allowlisted: {name}"));
+    }
+    set_tar_root(root, entry_root)?;
+    let slot = if base == "nu" {
+        &mut seen.nu
+    } else if base == "LICENSE" {
+        &mut seen.license
+    } else {
+        return Ok(());
+    };
+    if *slot {
+        return Err(format!("tar archive contains duplicate {base}"));
+    }
+    *slot = true;
+    Ok(())
+}
+
+/// # Errors
+/// Returns an error when validation, I/O, or an external command fails.
+fn finish_archive(root: Option<String>, seen: Seen) -> Result<String, String> {
+    let Some(root) = root else { return Err("tar archive is empty".into()) };
+    if !seen.nu || !seen.license {
         return Err("tar archive is missing nu or LICENSE".into());
     }
     Ok(root)
@@ -282,7 +331,7 @@ fn tar_kind(line: &str) -> Result<u8, String> {
 /// Returns an error when validation, I/O, or an external command fails.
 fn validate_name(name: &str) -> Result<&str, String> {
     let clean = name.trim_end_matches('/');
-    if clean.is_empty() || name.starts_with('/') || name.contains('\\') || name.contains('\0') {
+    if clean.is_empty() || name.starts_with('/') || name.contains(['\\', '\0']) {
         return Err(format!("unsafe tar path: {name:?}"));
     }
     for part in clean.split('/') {
