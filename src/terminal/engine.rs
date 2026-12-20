@@ -28,7 +28,7 @@ pub trait TerminalEngine: Send {
 /// # Errors
 /// Returns an error when Ghostty is requested before the G3a engine is wired.
 pub fn resolve_engine(requested: TerminalEngineKind) -> Result<TerminalEngineKind, String> {
-    if requested == TerminalEngineKind::Auto || requested == TerminalEngineKind::Alacritty {
+    if requested != TerminalEngineKind::Ghostty {
         return Ok(TerminalEngineKind::Alacritty);
     }
     Err("Ghostty engine is not available in this build; use engine = \"auto\" or \"alacritty\"".into())

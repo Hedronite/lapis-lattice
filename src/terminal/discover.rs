@@ -284,7 +284,8 @@ pub fn mux_command(
     } else {
         (None, false)
     };
-    let flag = if attach { "attach" } else { "--session" };
+    let flags = ["--session", "attach"];
+    let flag = flags.get(usize::from(attach)).copied().unwrap_or("--session");
     bin.map(|path| MuxLaunch { program: path.clone(), args: vec![flag.to_string(), slug.to_string()] })
 }
 
