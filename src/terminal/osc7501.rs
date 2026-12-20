@@ -125,29 +125,41 @@ impl Osc7501Parser {
     }
 }
 
+#[derive(Default)]
+struct ReportFields {
+    kind: Option<Osc7501Kind>,
+    label: Option<String>,
+    title: Option<String>,
+    message: Option<String>,
+}
+
 fn parse_report(body: &[u8]) -> Option<Osc7501State> {
     let text = std::str::from_utf8(body).ok()?;
-    let mut kind = None;
-    let mut label = None;
-    let mut title = None;
-    let mut message = None;
+    let fields = collect_fields(text);
+    let kind = fields.kind?;
+    let raw = fields.label.or(fields.title).or(fields.message);
+    Some(Osc7501State { kind, label: raw.and_then(|value| sanitize_label(&value)) })
+}
+
+fn collect_fields(text: &str) -> ReportFields {
+    let mut fields = ReportFields::default();
     for field in text.split(':') {
         let Some((key, value)) = field.split_once('=') else { continue };
-        if key.len() > MAX_KEY_BYTES || value.is_empty() {
-            continue;
-        }
-        match key {
-            "state" => kind = parse_kind(value),
-            "label" => label = Some(value.to_string()),
-            "title" => title = Some(decode_text(value)),
-            "msg" => message = Some(decode_text(value)),
-            _ => {}
+        if key.len() <= MAX_KEY_BYTES && !value.is_empty() {
+            apply_field(&mut fields, key, value);
         }
     }
-    let kind = kind?;
-    let raw = label.or(title).or(message);
-    let label = raw.and_then(|text| sanitize_label(&text));
-    Some(Osc7501State { kind, label })
+    fields
+}
+
+fn apply_field(fields: &mut ReportFields, key: &str, value: &str) {
+    match key {
+        "state" => fields.kind = parse_kind(value),
+        "label" => fields.label = Some(value.to_string()),
+        "title" => fields.title = Some(decode_text(value)),
+        "msg" => fields.message = Some(decode_text(value)),
+        _ => {}
+    }
 }
 
 fn parse_kind(value: &str) -> Option<Osc7501Kind> {
@@ -310,7 +322,7 @@ mod tests {
     fn last_valid_duplicate_state_wins_and_clear_is_not_a_status() {
         let mut parser = Osc7501Parser::new();
         assert_eq!(
-            parser.feed(&bel("state=working:state=blocked:label=Wait")),
+            parser.feed(&bel("state=working:unknown=ignored:state=blocked:label=Wait")),
             vec![report(Osc7501Kind::Blocked, Some("Wait"))]
         );
         assert!(parser.feed(&bel("state=working:label=a:b=c:state=clear")).is_empty());

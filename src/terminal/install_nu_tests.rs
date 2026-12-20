@@ -62,16 +62,26 @@ struct FixtureEntry<'a> {
 fn build_archive(entries: &[FixtureEntry<'_>]) -> Vec<u8> {
     let mut tar = Vec::new();
     for entry in entries {
-        tar.extend_from_slice(&header(entry.name, entry.kind, entry.data.len(), entry.link));
-        if !entry.data.is_empty() {
-            tar.extend_from_slice(entry.data);
-            let pad = (512 - entry.data.len() % 512) % 512;
-            tar.extend(std::iter::repeat_n(0u8, pad));
-        }
+        append_entry(&mut tar, entry);
     }
     tar.extend(std::iter::repeat_n(0u8, 1024));
+    gzip_bytes(&tar)
+}
+
+fn append_entry(tar: &mut Vec<u8>, entry: &FixtureEntry<'_>) {
+    tar.extend_from_slice(&header(entry.name, entry.kind, entry.data.len(), entry.link));
+    tar.extend_from_slice(entry.data);
+    let pad = (512 - entry.data.len() % 512) % 512;
+    tar.extend(std::iter::repeat_n(0u8, pad));
+}
+
+/// Compress raw bytes into a gzip fixture.
+///
+/// # Panics
+/// Panics only if the in-memory gzip encoder fails.
+fn gzip_bytes(bytes: &[u8]) -> Vec<u8> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&tar).expect("gz write");
+    encoder.write_all(bytes).expect("gz write");
     encoder.finish().expect("gz finish")
 }
 
@@ -252,6 +262,27 @@ fn archive_validation_rejects_missing_members_duplicates_and_bad_headers() {
             ],
             "not allowlisted",
         ),
+        (
+            vec![
+                FixtureEntry { name: "root/", kind: b'5', data: &[], link: "" },
+                FixtureEntry { name: "root/sub/", kind: b'5', data: &[], link: "" },
+            ],
+            "directory entry is not allowlisted",
+        ),
+        (
+            vec![
+                FixtureEntry { name: "root/", kind: b'5', data: &[], link: "" },
+                FixtureEntry { name: "other/", kind: b'5', data: &[], link: "" },
+            ],
+            "outside root",
+        ),
+        (
+            vec![
+                FixtureEntry { name: "root/nu", kind: b'0', data: &[], link: "" },
+                FixtureEntry { name: "root/LICENSE", kind: b'0', data: b"MIT", link: "" },
+            ],
+            "invalid size",
+        ),
     ];
     for (i, (entries, needle)) in cases.iter().enumerate() {
         let archive = write_fixture(&root, &build_archive(entries));
@@ -314,5 +345,86 @@ fn signing_smoke_and_curl_paths_are_covered() {
     let error =
         run_curl(&failing_curl, "https://example.invalid/x", &root.join("out")).expect_err("curl fail");
     assert!(error.contains("curl failed") && error.contains("boom"), "{error}");
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+/// Helper documentation.
+///
+/// # Panics
+/// Panics only when a test or invariant assertion fails.
+#[test]
+fn duplicate_root_directory_and_octal_and_header_edges() {
+    let root = temp_root("edges");
+    let nu = script_nu(NU_VERSION);
+    let duplicate = vec![
+        FixtureEntry { name: "root/", kind: b'5', data: &[], link: "" },
+        FixtureEntry { name: "root/", kind: b'5', data: &[], link: "" },
+        FixtureEntry { name: "root/nu", kind: b'0', data: &nu, link: "" },
+        FixtureEntry { name: "root/LICENSE", kind: b'0', data: b"MIT", link: "" },
+    ];
+    let archive = write_fixture(&root, &build_archive(&duplicate));
+    assert!(validate_archive(&archive).is_ok(), "duplicate matching dir entry is allowed");
+    let digest = sha_of(&archive);
+    let dest = root.join("dest-dup");
+    install_from_archive(&archive, &dest, &digest, NU_VERSION, false).expect("install duplicate dir");
+    assert_eq!(parse_octal(b"").expect("empty octal"), 0);
+    assert!(parse_octal(&[0x80]).expect_err("base256").contains("base-256"));
+    assert!(parse_octal(b"89").expect_err("bad digit").contains("not octal"));
+    let empty = root.join("empty.tar.gz");
+    fs::write(&empty, gzip_bytes(&[])).expect("write empty gzip");
+    assert!(validate_archive(&empty).expect_err("empty archive").contains("empty"));
+    let mut bad_header = header("other/nu", b'0', 0, "");
+    put(&mut bad_header, 20..21, b"X");
+    let bad_header_path = root.join("bad-header.tar.gz");
+    fs::write(&bad_header_path, gzip_bytes(&bad_header)).expect("write bad header");
+    assert!(validate_archive(&bad_header_path).expect_err("nul tail").contains("bytes after NUL"));
+    let truncated_path = root.join("truncated-data.tar.gz");
+    fs::write(&truncated_path, gzip_bytes(&header("root/plugin", b'0', 4096, ""))).expect("write truncated");
+    assert!(validate_archive(&truncated_path).expect_err("truncated").contains("truncated tar entry data"));
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+/// Helper documentation.
+///
+/// # Panics
+/// Panics only when a test or invariant assertion fails.
+#[test]
+fn production_default_dest_download_and_publish_failure_paths() {
+    let root = temp_root("prod");
+    assert!(default_dest_dir().expect("data dir").is_absolute());
+    let fixture = write_fixture(&root, &build_archive(&good_entries(&script_nu(NU_VERSION))));
+    let options = NuInstallOptions { dest_dir: None, archive_file: Some(fixture) };
+    assert!(install_nu(&options).expect_err("fixture mismatch").contains("SHA-256 mismatch"));
+    let good_bytes = build_archive(&good_entries(&script_nu(NU_VERSION)));
+    let good_archive = root.join("source.tar.gz");
+    fs::write(&good_archive, &good_bytes).expect("good source");
+    let fake_curl = root.join("fake-curl");
+    fs::write(
+        &fake_curl,
+        format!(
+            "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do if [ \"$1\" = --output ]; then shift; cp '{}' \"$1\"; fi; shift; done\n",
+            good_archive.display()
+        ),
+    )
+    .expect("write curl stub");
+    set_executable(&fake_curl).expect("chmod");
+    let pin = NuPin { platform: "test", url: "https://example.invalid/nu.tar.gz", sha256: "unused" };
+    let acquired =
+        acquire_archive_with(&fake_curl, &pin, &NuInstallOptions::default()).expect("download stub");
+    let downloaded = acquired.archive.clone();
+    assert_eq!(sha_of(&downloaded), hex_lower(&Sha256::digest(&good_bytes)));
+    drop(acquired);
+    assert!(!downloaded.exists(), "download temp dir is cleaned");
+    let oversized = root.join("oversized.tar.gz");
+    let file = File::create(&oversized).expect("create sparse");
+    file.set_len(MAX_ARCHIVE_BYTES + 1).expect("set sparse length");
+    assert!(verify_sha256(&oversized, "00").expect_err("oversized").contains("exceeds"));
+    let dest = root.join("blocked");
+    fs::create_dir_all(dest.join("nu").join("LICENSE")).expect("block license rename");
+    let digest = sha_of(&good_archive);
+    let error =
+        install_from_archive(&good_archive, &dest, &digest, NU_VERSION, false).expect_err("rename fails");
+    assert!(error.contains("install"), "{error}");
+    assert!(!dest.join("bin/nu").exists(), "failed publish removes new nu");
     fs::remove_dir_all(root).expect("cleanup");
 }

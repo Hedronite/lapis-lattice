@@ -111,7 +111,7 @@ mod desktop {
     use std::sync::{Arc, Mutex};
 
     struct Session {
-        master: Option<Box<dyn MasterPty + Send>>,
+        master: Box<dyn MasterPty + Send>,
         writer: Arc<Mutex<Box<dyn Write + Send>>>,
         engine: Arc<Mutex<Box<dyn engine::TerminalEngine + Send>>>,
         child: Option<Box<dyn Child + Send + Sync>>,
@@ -121,31 +121,25 @@ mod desktop {
     }
 
     impl Session {
-        /// Helper documentation.
+        /// Write bytes to the PTY.
         ///
         /// # Errors
-        /// Returns an error when validation, I/O, or a child command fails.
+        /// Returns an error when the PTY rejects the write or flush.
         fn write(&self, bytes: &[u8]) -> Result<(), String> {
             let mut writer = self.writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             writer.write_all(bytes).map_err(|e| format!("terminal write: {e}"))?;
             writer.flush().map_err(|e| format!("terminal flush: {e}"))
         }
 
-        /// Helper documentation.
+        /// Resize the PTY and engine to the new cell metrics.
         ///
         /// # Errors
-        /// Returns an error when validation, I/O, or a child command fails.
+        /// Returns an error for zero dimensions or a failed PTY resize.
         fn resize(&mut self, cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> Result<(), String> {
-            if cols == 0 || rows == 0 || cell_w == 0 || cell_h == 0 {
-                return Err("terminal resize requires non-zero cols, rows, and cell pixels".into());
-            }
+            validate_resize(cols, rows, cell_w, cell_h)?;
             let (pixel_width, pixel_height) = pixel_dims(cols, rows, cell_w, cell_h);
-            let Some(master) = &self.master else {
-                return Err("terminal session is closed".into());
-            };
-            master
-                .resize(PtySize { rows, cols, pixel_width, pixel_height })
-                .map_err(|e| format!("terminal resize: {e}"))?;
+            let pty_size = PtySize { rows, cols, pixel_width, pixel_height };
+            self.master.resize(pty_size).map_err(|e| format!("terminal resize: {e}"))?;
             let responses = {
                 let mut engine = self.engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 engine.resize(cols, rows, cell_w, cell_h);
@@ -170,15 +164,12 @@ mod desktop {
             self.terminate_group();
             if let Some(mut child) = self.child.take() {
                 let _ = child.try_wait();
-                let spawn_result =
+                let reaper =
                     std::thread::Builder::new().name("lapis-terminal-reaper".into()).spawn(move || {
                         let _ = child.wait();
                     });
-                if spawn_result.is_err() {
-                    // The signal was already delivered; a failed reaper spawn never panics.
-                }
+                drop(reaper);
             }
-            let _master = self.master.take();
         }
 
         fn terminate_group(&mut self) {
@@ -204,7 +195,7 @@ mod desktop {
         }
     }
 
-    /// PTY session manager. Sessions are bounded, ids and snapshot revisions are monotonic.
+    /// PTY session runtime. Sessions are bounded, ids and snapshot revisions are monotonic.
     #[derive(Default)]
     pub struct TerminalRuntime {
         sessions: HashMap<TerminalId, Session>,
@@ -213,7 +204,7 @@ mod desktop {
     }
 
     impl TerminalRuntime {
-        /// Construct an empty manager.
+        /// Construct an empty runtime.
         pub fn new() -> Self {
             Self::default()
         }
@@ -227,72 +218,13 @@ mod desktop {
             if self.sessions.len() >= MAX_TERMINAL_SESSIONS {
                 return Err(format!("terminal session limit reached ({MAX_TERMINAL_SESSIONS})"));
             }
-            let concrete = engine::resolve_engine(request.engine)?;
+            engine::resolve_engine(request.engine)?;
             let launch = resolve_launch(request, &discover::discover_all())?;
-            let (cols, rows, cell_w, cell_h) = normalized_size(request);
-            let (pixel_width, pixel_height) = pixel_dims(cols, rows, cell_w, cell_h);
-            let pty_system = native_pty_system();
-            let pair = pty_system
-                .openpty(PtySize { rows, cols, pixel_width, pixel_height })
-                .map_err(|e| format!("open pty: {e}"))?;
-            let mut command = CommandBuilder::new(&launch.program);
-            for arg in &launch.args {
-                command.arg(arg);
-            }
-            if !request.vault_root.is_empty() {
-                let cwd = Path::new(&request.vault_root);
-                if !cwd.is_dir() {
-                    return Err(format!("terminal working directory is not a directory: {}", cwd.display()));
-                }
-                command.cwd(cwd);
-            }
-            let inherited: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
-            let data_dir = discover::data_dir();
-            if let Some(data) = &data_dir {
-                std::fs::create_dir_all(data.join("tmp"))
-                    .map_err(|e| format!("create terminal temp dir {}: {e}", data.join("tmp").display()))?;
-            }
-            discover::apply_child_env(
-                &mut command,
-                &inherited,
-                data_dir.as_deref(),
-                cfg!(target_os = "macos"),
-            );
-            let child = pair.slave.spawn_command(command).map_err(|e| format!("spawn terminal: {e}"))?;
-            drop(pair.slave);
-            let reader = pair.master.try_clone_reader().map_err(|e| format!("pty reader: {e}"))?;
-            let writer = pair.master.take_writer().map_err(|e| format!("pty writer: {e}"))?;
-            let worker: Box<dyn engine::TerminalEngine + Send> =
-                Box::new(alacritty::AlacrittyEngine::new(cols, rows, request.scrollback.clamp(100, 50_000)));
-            let engine = Arc::new(Mutex::new(worker));
-            let writer = Arc::new(Mutex::new(writer));
-            let pgid =
-                pair.master.process_group_leader().or_else(|| child.process_id().map(|pid| pid as i32));
-            let killer = child.clone_killer();
-            let thread_engine = Arc::clone(&engine);
-            let thread_writer = Arc::clone(&writer);
-            let reader_result = std::thread::Builder::new()
-                .name("lapis-terminal-reader".into())
-                .spawn(move || reader_loop(reader, thread_engine, thread_writer));
-            if let Err(error) = reader_result {
-                let _ = killer; // child is dropped on return; best effort cleanup below
-                return Err(format!("spawn terminal reader: {error}"));
-            }
-            let _ = concrete;
+            let dims = normalized_size(request);
+            let session = open_session(request, &launch, dims)?;
             self.next_id = self.next_id.saturating_add(1);
             let id = TerminalId(self.next_id);
-            self.sessions.insert(
-                id,
-                Session {
-                    master: Some(pair.master),
-                    writer,
-                    engine,
-                    child: Some(child),
-                    killer,
-                    pgid: pgid.filter(|pid| *pid > 0),
-                    closed: false,
-                },
-            );
+            self.sessions.insert(id, session);
             Ok(id)
         }
 
@@ -358,24 +290,104 @@ mod desktop {
         }
     }
 
-    struct Launch {
-        program: std::path::PathBuf,
-        args: Vec<String>,
+    /// Resolved program and argument vector for a terminal launch.
+    #[derive(Debug)]
+    pub(super) struct Launch {
+        pub(super) program: std::path::PathBuf,
+        pub(super) args: Vec<String>,
     }
 
-    /// Helper documentation.
+    /// Open the PTY, spawn the child, and start the reader for one session.
     ///
     /// # Errors
-    /// Returns an error when validation, I/O, or a child command fails.
-    fn resolve_launch(
+    /// Returns an error when PTY open, child spawn, or reader startup fails.
+    fn open_session(
+        request: &TerminalSpawnRequest,
+        launch: &Launch,
+        dims: (u16, u16, u16, u16),
+    ) -> Result<Session, String> {
+        let (cols, rows, cell_w, cell_h) = dims;
+        let (pixel_width, pixel_height) = pixel_dims(cols, rows, cell_w, cell_h);
+        let pty_system = native_pty_system();
+        let pair = pty_system
+            .openpty(PtySize { rows, cols, pixel_width, pixel_height })
+            .map_err(|e| format!("open pty: {e}"))?;
+        let command = prepare_command(launch, &request.vault_root)?;
+        let child = pair.slave.spawn_command(command).map_err(|e| format!("spawn terminal: {e}"))?;
+        drop(pair.slave);
+        let reader = pair.master.try_clone_reader().map_err(|e| format!("pty reader: {e}"))?;
+        let writer = pair.master.take_writer().map_err(|e| format!("pty writer: {e}"))?;
+        let worker: Box<dyn engine::TerminalEngine + Send> =
+            Box::new(alacritty::AlacrittyEngine::new(cols, rows, request.scrollback.clamp(100, 50_000)));
+        let engine = Arc::new(Mutex::new(worker));
+        let writer = Arc::new(Mutex::new(writer));
+        let pgid = pair.master.process_group_leader().or_else(|| child.process_id().map(|pid| pid as i32));
+        let killer = child.clone_killer();
+        spawn_reader(reader, Arc::clone(&engine), Arc::clone(&writer))?;
+        Ok(Session {
+            master: pair.master,
+            writer,
+            engine,
+            child: Some(child),
+            killer,
+            pgid: pgid.filter(|pid| *pid > 0),
+            closed: false,
+        })
+    }
+
+    /// Build the sanitized child command for a launch.
+    ///
+    /// # Errors
+    /// Returns an error when the vault directory is missing or its temp dir cannot be created.
+    pub(super) fn prepare_command(launch: &Launch, vault_root: &str) -> Result<CommandBuilder, String> {
+        let mut command = CommandBuilder::new(&launch.program);
+        for arg in &launch.args {
+            command.arg(arg);
+        }
+        if !vault_root.is_empty() {
+            let cwd = Path::new(vault_root);
+            if !cwd.is_dir() {
+                return Err(format!("terminal working directory is not a directory: {}", cwd.display()));
+            }
+            command.cwd(cwd);
+        }
+        let data_dir = discover::data_dir();
+        if let Some(data) = &data_dir {
+            let tmp = data.join("tmp");
+            std::fs::create_dir_all(&tmp)
+                .map_err(|e| format!("create terminal temp dir {}: {e}", tmp.display()))?;
+        }
+        let inherited: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+        discover::apply_child_env(&mut command, &inherited, data_dir.as_deref(), cfg!(target_os = "macos"));
+        Ok(command)
+    }
+
+    /// Start the background PTY reader thread.
+    ///
+    /// # Errors
+    /// Returns an error when the OS refuses to spawn the reader thread.
+    fn spawn_reader(
+        reader: Box<dyn Read + Send>,
+        engine: Arc<Mutex<Box<dyn engine::TerminalEngine + Send>>>,
+        writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    ) -> Result<(), String> {
+        std::thread::Builder::new()
+            .name("lapis-terminal-reader".into())
+            .spawn(move || reader_loop(reader, engine, writer))
+            .map(|_handle| ())
+            .map_err(|error| format!("spawn terminal reader: {error}"))
+    }
+
+    /// Resolve the launch program and arguments from tools and presets.
+    ///
+    /// # Errors
+    /// Returns an error when a requested tool is missing or KittyBrowser lacks Ghostty/kb.
+    pub(super) fn resolve_launch(
         request: &TerminalSpawnRequest,
         tools: &discover::Discoveries,
     ) -> Result<Launch, String> {
         if request.preset == TerminalLaunchPreset::KittyBrowser {
-            if tools.kb.is_none() {
-                return Err("KittyBrowser (`kb`) was not found in PATH".into());
-            }
-            return Err("KittyBrowser requires the Ghostty engine, which is wired in G3".into());
+            return kitty_browser_error(tools);
         }
         let slug = discover::herdr_session_slug(Path::new(&request.vault_root));
         if let Some((program, args)) = discover::mux_command(request.preset, request.mux, tools, &slug) {
@@ -384,18 +396,26 @@ mod desktop {
         if let Some(program) = explicit_preset_program(request.preset, tools)? {
             return Ok(Launch { program, args: Vec::new() });
         }
-        if let Some(program) = direct_mux_preset_program(request.preset, tools)? {
-            return Ok(Launch { program, args: Vec::new() });
-        }
         let env_shell = std::env::var_os("SHELL");
         let program = discover::choose_shell(request.shell.as_deref(), tools, env_shell.as_deref())?;
         Ok(Launch { program, args: Vec::new() })
     }
 
-    /// Helper documentation.
+    /// Explain why KittyBrowser cannot launch yet in this build.
     ///
     /// # Errors
-    /// Returns an error when validation, I/O, or a child command fails.
+    /// Returns an error naming missing `kb` or missing Ghostty support.
+    fn kitty_browser_error(tools: &discover::Discoveries) -> Result<Launch, String> {
+        if tools.kb.is_none() {
+            return Err("KittyBrowser (`kb`) was not found in PATH".into());
+        }
+        Err("KittyBrowser requires the Ghostty engine, which is wired in G3".into())
+    }
+
+    /// Resolve a shell preset to its executable, if it names a shell.
+    ///
+    /// # Errors
+    /// Returns an error when a requested shell or mux preset is missing.
     fn explicit_preset_program(
         preset: TerminalLaunchPreset,
         tools: &discover::Discoveries,
@@ -410,14 +430,14 @@ mod desktop {
                 .map(Some)
                 .ok_or_else(|| "nu was not found; install it with `lapis terminal install-nu`".into());
         }
-        Ok(None)
+        missing_mux_program(preset, tools)
     }
 
-    /// Helper documentation.
+    /// Report a missing explicit mux preset.
     ///
     /// # Errors
-    /// Returns an error when validation, I/O, or a child command fails.
-    fn direct_mux_preset_program(
+    /// Returns an error naming the missing mux executable.
+    fn missing_mux_program(
         preset: TerminalLaunchPreset,
         tools: &discover::Discoveries,
     ) -> Result<Option<std::path::PathBuf>, String> {
@@ -441,6 +461,17 @@ mod desktop {
         (cols, rows, cell_w, cell_h)
     }
 
+    /// Require non-zero grid and cell dimensions for resize.
+    ///
+    /// # Errors
+    /// Returns an error when any dimension is zero.
+    fn validate_resize(cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> Result<(), String> {
+        if [cols, rows, cell_w, cell_h].contains(&0) {
+            return Err("terminal resize requires non-zero cols, rows, and cell pixels".into());
+        }
+        Ok(())
+    }
+
     fn pixel_dims(cols: u16, rows: u16, cell_w: u16, cell_h: u16) -> (u16, u16) {
         let width = u32::from(cols).saturating_mul(u32::from(cell_w));
         let height = u32::from(rows).saturating_mul(u32::from(cell_h));
@@ -453,35 +484,48 @@ mod desktop {
         writer: Arc<Mutex<Box<dyn Write + Send>>>,
     ) {
         let mut buf = [0u8; 8192];
-        loop {
-            let n = match reader.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
-            };
+        while let Some(n) = read_chunk(&mut reader, &mut buf) {
             let Some(chunk) = buf.get(..n) else { continue };
-            let responses = {
-                let mut guard = engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                guard.feed(chunk);
-                guard.take_responses()
-            };
-            if responses.is_empty() {
-                continue;
-            }
-            let mut output = writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            for response in responses {
-                if output.write_all(&response).is_err() {
-                    break;
-                }
-            }
-            let _ = output.flush();
+            forward_responses(&engine, &writer, chunk);
         }
     }
 
+    fn read_chunk(reader: &mut dyn Read, buf: &mut [u8]) -> Option<usize> {
+        loop {
+            match reader.read(buf) {
+                Ok(0) => return None,
+                Ok(n) => return Some(n),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+    }
+
+    fn forward_responses(
+        engine: &Arc<Mutex<Box<dyn engine::TerminalEngine + Send>>>,
+        writer: &Arc<Mutex<Box<dyn Write + Send>>>,
+        chunk: &[u8],
+    ) {
+        let responses = {
+            let mut guard = engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.feed(chunk);
+            guard.take_responses()
+        };
+        if responses.is_empty() {
+            return;
+        }
+        let mut output = writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for response in responses {
+            if output.write_all(&response).is_err() {
+                break;
+            }
+        }
+        let _ = output.flush();
+    }
+
     #[cfg(test)]
-    pub(super) fn test_master_size(manager: &TerminalRuntime, id: TerminalId) -> Option<PtySize> {
-        manager.sessions.get(&id).and_then(|s| s.master.as_ref()).and_then(|m| m.get_size().ok())
+    pub(super) fn test_master_size(runtime: &TerminalRuntime, id: TerminalId) -> Option<PtySize> {
+        runtime.sessions.get(&id).and_then(|session| session.master.get_size().ok())
     }
 }
 

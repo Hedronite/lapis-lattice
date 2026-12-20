@@ -81,22 +81,42 @@ async fn main() -> ExitCode {
     if let Some(code) = terminal_args::run_from_env() {
         return ExitCode::from(code);
     }
-    // clap exits 2 on usage errors by default; SPEC reserves 2 for "lattice
-    // down", so route usage errors through our own code (1).
-    let cli = match Cli::try_parse() {
-        Ok(c) => c,
-        Err(e) => {
-            use clap::error::ErrorKind;
-            let _ = e.print();
-            return match e.kind() {
-                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => ExitCode::SUCCESS,
-                _ => ExitCode::from(1),
-            };
-        }
-    };
+    let cli = parse_cli_or_exit();
     let cli = desktop_services::default_surface(cli, &std::env::current_exe().unwrap_or_default());
     let json = cli.global.json;
-    match run(cli).await {
+    finish_run(run(cli).await, json)
+}
+
+/// Parse or exit with the clap-derived status.
+fn parse_cli_or_exit() -> Cli {
+    match parse_cli() {
+        Ok(cli) => cli,
+        Err(code) => std::process::exit(i32::from(code)),
+    }
+}
+
+/// Parse the CLI; clap exits 2 on usage errors by default, but SPEC reserves 2
+/// for lattice-down, so usage errors route through exit code 1.
+///
+/// # Errors
+/// Returns the process exit code for help/version (0) or a usage error (1).
+fn parse_cli() -> std::result::Result<Cli, u8> {
+    match Cli::try_parse() {
+        Ok(cli) => Ok(cli),
+        Err(error) => Err(clap_error_code(error)),
+    }
+}
+
+fn clap_error_code(error: clap::Error) -> u8 {
+    drop(error.print());
+    match error.kind() {
+        clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => 0,
+        _ => 1,
+    }
+}
+
+fn finish_run(result: Result<()>, json: bool) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             report_error(&e, json);

@@ -137,12 +137,24 @@ pub fn install_nu(options: &NuInstallOptions) -> Result<NuInstallResult, String>
 /// # Errors
 /// Returns an error when validation, I/O, or a child command fails.
 fn acquire_archive(pin: &NuPin, options: &NuInstallOptions) -> Result<ArchiveSource, String> {
+    acquire_archive_with(Path::new("curl"), pin, options)
+}
+
+/// Fetch or reuse the archive with an explicit curl program for tests.
+///
+/// # Errors
+/// Returns an error when the temp dir, download, or file reuse fails.
+fn acquire_archive_with(
+    curl: &Path,
+    pin: &NuPin,
+    options: &NuInstallOptions,
+) -> Result<ArchiveSource, String> {
     if let Some(file) = &options.archive_file {
         return Ok(ArchiveSource { archive: file.clone(), _guard: None });
     }
     let guard = TempDirGuard::new("lapis-nu-download")?;
     let archive = guard.path().join("nu.tar.gz");
-    run_curl(Path::new("curl"), pin.url, &archive)?;
+    run_curl(curl, pin.url, &archive)?;
     Ok(ArchiveSource { archive, _guard: Some(guard) })
 }
 
@@ -165,9 +177,24 @@ pub(crate) fn install_from_archive(
 ) -> Result<NuInstallResult, String> {
     let digest = verify_sha256(archive, expected_sha256)?;
     let plan = validate_archive(archive)?;
+    install_verified(archive, &plan, dest, digest, expected_version, macos_sign)
+}
+
+/// Stage, sign, smoke, and publish an already verified archive.
+///
+/// # Errors
+/// Returns an error on staging, extraction, signing, smoke, or publish failure.
+fn install_verified(
+    archive: &Path,
+    plan: &ArchivePlan,
+    dest: &Path,
+    digest: String,
+    expected_version: &str,
+    macos_sign: bool,
+) -> Result<NuInstallResult, String> {
     fs::create_dir_all(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
     let stage = TempDirGuard::new_in(dest, ".nu-stage-")?;
-    extract_allowlisted(archive, &plan, stage.path())?;
+    extract_allowlisted(archive, plan, stage.path())?;
     let staged_nu = stage.path().join("nu");
     set_executable(&staged_nu)?;
     if macos_sign {
@@ -197,16 +224,10 @@ impl TempDirGuard {
     /// Returns an error when validation, I/O, or a child command fails.
     fn new_in(parent: &Path, prefix: &str) -> Result<Self, String> {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        for _ in 0..64 {
-            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let path = parent.join(format!("{prefix}{}-{n}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self { path }),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("create staging dir {}: {e}", path.display())),
-            }
-        }
-        Err(format!("could not create staging dir in {}", parent.display()))
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = parent.join(format!("{prefix}{}-{n}", std::process::id()));
+        fs::create_dir(&path).map_err(|e| format!("create staging dir {}: {e}", path.display()))?;
+        Ok(Self { path })
     }
 
     fn path(&self) -> &Path {
@@ -364,12 +385,22 @@ impl PlanState {
         if entry.size != 0 || entry.path.contains('/') {
             return Err(format!("tar directory entry is not allowlisted: {}", entry.path));
         }
+        self.set_root(&entry.path)
+    }
+
+    /// Record or verify the single archive root directory.
+    ///
+    /// # Errors
+    /// Returns an error when another root directory was already recorded.
+    fn set_root(&mut self, root: &str) -> Result<(), String> {
         match &self.root {
-            None => self.root = Some(entry.path.clone()),
-            Some(root) if root == &entry.path => {}
-            Some(root) => return Err(format!("tar entry {} is outside root {root}", entry.path)),
+            None => {
+                self.root = Some(root.to_string());
+                Ok(())
+            }
+            Some(existing) if existing == root => Ok(()),
+            Some(existing) => Err(format!("tar entry {root} is outside root {existing}")),
         }
-        Ok(())
     }
 
     /// Helper documentation.
@@ -379,11 +410,7 @@ impl PlanState {
     fn visit_regular(&mut self, entry: &TarEntry) -> Result<(), String> {
         let (root, file) =
             split_root(&entry.path).ok_or_else(|| format!("tar entry is not allowlisted: {}", entry.path))?;
-        match &self.root {
-            None => self.root = Some(root.to_string()),
-            Some(expected) if expected == root => {}
-            Some(expected) => return Err(format!("tar entry {} is outside root {expected}", entry.path)),
-        }
+        self.set_root(root)?;
         match file {
             "nu" => put_size(file, entry.size, MAX_NU_BYTES, &mut self.nu_size),
             "LICENSE" => put_size(file, entry.size, MAX_LICENSE_BYTES, &mut self.license_size),
@@ -432,15 +459,14 @@ fn split_root(path: &str) -> Option<(&str, &str)> {
 /// # Errors
 /// Returns an error when validation, I/O, or a child command fails.
 fn validate_components(path: &str) -> Result<(), String> {
-    if path.is_empty() || path.starts_with('/') {
+    if path.is_empty() || path.starts_with('/') || !path.split('/').all(is_safe_component) {
         return Err(format!("unsafe tar path: {path:?}"));
     }
-    for part in path.split('/') {
-        if part.is_empty() || part == "." || part == ".." || part.contains('\\') || part.contains('\0') {
-            return Err(format!("unsafe tar path: {path:?}"));
-        }
-    }
     Ok(())
+}
+
+fn is_safe_component(part: &str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && !part.contains('\\') && !part.contains('\0')
 }
 
 /// Helper documentation.
@@ -452,18 +478,34 @@ fn next_entry<R: Read>(reader: &mut R) -> Result<Option<TarEntry>, String> {
     if block.iter().all(|b| *b == 0) {
         return Ok(None);
     }
-    let name = header_text(&block, 0..100)?;
-    let prefix = header_text(&block, 345..500)?;
-    let raw_path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
-    let path = raw_path.trim_end_matches('/').to_string();
-    let kind = match block.get(156).copied().unwrap_or(0) {
-        b'0' | 0 => EntryKind::Regular,
-        b'5' => EntryKind::Directory,
-        b'1' | b'2' => return Err(format!("tar symlink/hardlink entry refused: {path}")),
-        other => return Err(format!("tar entry {path} has unsupported type {other}")),
-    };
+    let path = entry_path(&block)?;
+    let kind = entry_kind(&block, &path)?;
     let size = parse_octal(block.get(124..136).unwrap_or_default())?;
     Ok(Some(TarEntry { path, kind, size }))
+}
+
+/// Decode and combine the tar entry name and prefix.
+///
+/// # Errors
+/// Returns an error when either header field is malformed or not UTF-8.
+fn entry_path(block: &[u8; 512]) -> Result<String, String> {
+    let name = header_text(block, 0..100)?;
+    let prefix = header_text(block, 345..500)?;
+    let raw_path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+    Ok(raw_path.trim_end_matches('/').to_string())
+}
+
+/// Classify a tar entry type, refusing links and unsupported types.
+///
+/// # Errors
+/// Returns an error for symlinks, hardlinks, or unknown type flags.
+fn entry_kind(block: &[u8; 512], path: &str) -> Result<EntryKind, String> {
+    match block.get(156).copied().unwrap_or(0) {
+        b'0' | 0 => Ok(EntryKind::Regular),
+        b'5' => Ok(EntryKind::Directory),
+        b'1' | b'2' => Err(format!("tar symlink/hardlink entry refused: {path}")),
+        other => Err(format!("tar entry {path} has unsupported type {other}")),
+    }
 }
 
 /// Helper documentation.
@@ -557,38 +599,67 @@ fn padded(size: u64) -> u64 {
 ///
 /// # Errors
 /// Returns an error when validation, I/O, or a child command fails.
+#[derive(Default)]
+struct ExtractState {
+    wrote_nu: bool,
+    wrote_license: bool,
+}
+
+/// Second pass: extract only the planned `nu` and `LICENSE` regular files.
+///
+/// # Errors
+/// Returns an error on read, size mismatch, duplicate, or missing members.
 fn extract_allowlisted(path: &Path, plan: &ArchivePlan, stage: &Path) -> Result<(), String> {
     let mut reader = open_tar(path)?;
-    let nu_name = format!("{}/nu", plan.root);
-    let license_name = format!("{}/LICENSE", plan.root);
-    let mut wrote_nu = false;
-    let mut wrote_license = false;
+    let mut state = ExtractState::default();
     while let Some(entry) = next_entry(&mut reader)? {
-        let target = if entry.kind == EntryKind::Regular && entry.path == nu_name {
-            (Some((stage.join("nu"), plan.nu_size)), &mut wrote_nu)
-        } else if entry.kind == EntryKind::Regular && entry.path == license_name {
-            (Some((stage.join("LICENSE"), plan.license_size)), &mut wrote_license)
-        } else {
-            (None, &mut wrote_nu)
-        };
-        match target {
-            (Some((file_path, expected_size)), written) => {
-                if *written || entry.size != expected_size {
-                    return Err(format!(
-                        "tar entry {} changed between validation and extraction",
-                        entry.path
-                    ));
-                }
-                write_entry(&mut reader, &file_path, entry.size)?;
-                *written = true;
-            }
-            (None, _) => skip_data(&mut reader, entry.size)?,
-        }
+        extract_entry(&mut reader, &entry, plan, stage, &mut state)?;
     }
-    if !(wrote_nu && wrote_license) {
-        return Err("tar archive is missing nu or LICENSE during extraction".into());
+    if state.wrote_nu && state.wrote_license {
+        Ok(())
+    } else {
+        Err("tar archive is missing nu or LICENSE during extraction".into())
+    }
+}
+
+/// Extract one allowlisted entry or skip a non-allowlisted safe entry.
+///
+/// # Errors
+/// Returns an error when an allowlisted entry changed or writing fails.
+fn extract_entry<R: Read>(
+    reader: &mut R,
+    entry: &TarEntry,
+    plan: &ArchivePlan,
+    stage: &Path,
+    state: &mut ExtractState,
+) -> Result<(), String> {
+    let Some((name, expected, is_nu)) = allowed_target(entry, plan) else {
+        return skip_data(reader, entry.size);
+    };
+    let already = if is_nu { state.wrote_nu } else { state.wrote_license };
+    if already || entry.size != expected {
+        return Err(format!("tar entry {} changed between validation and extraction", entry.path));
+    }
+    write_entry(reader, &stage.join(name), entry.size)?;
+    if is_nu {
+        state.wrote_nu = true;
+    } else {
+        state.wrote_license = true;
     }
     Ok(())
+}
+
+fn allowed_target(entry: &TarEntry, plan: &ArchivePlan) -> Option<(&'static str, u64, bool)> {
+    if entry.kind != EntryKind::Regular {
+        return None;
+    }
+    if entry.path == format!("{}/nu", plan.root) {
+        return Some(("nu", plan.nu_size, true));
+    }
+    if entry.path == format!("{}/LICENSE", plan.root) {
+        return Some(("LICENSE", plan.license_size, false));
+    }
+    None
 }
 
 /// Helper documentation.

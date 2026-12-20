@@ -5,7 +5,6 @@
 //! data `bin` directory without ever asking a shell.
 
 use std::ffi::{OsStr, OsString};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -207,6 +206,10 @@ fn configured_shell(path: &Path) -> Result<PathBuf, String> {
 pub fn herdr_session_slug(vault: &Path) -> String {
     let raw = vault.to_string_lossy();
     let basis = vault.file_name().map(|name| name.to_string_lossy()).unwrap_or_else(|| raw.clone());
+    format!("lapis-{}-{}", slug_text(&basis), hash8(&raw))
+}
+
+fn slug_text(basis: &str) -> String {
     let mut slug = String::new();
     for ch in basis.chars() {
         if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
@@ -215,16 +218,17 @@ pub fn herdr_session_slug(vault: &Path) -> String {
             slug.push('-');
         }
     }
-    let mut trimmed: String = slug.trim_matches(['.', '-', '_']).chars().take(32).collect();
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
-        trimmed = "vault".into();
-    }
+    let trimmed: String = slug.trim_matches(['.', '-', '_']).chars().take(32).collect();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." { "vault".into() } else { trimmed }
+}
+
+fn hash8(raw: &str) -> String {
     let digest = Sha256::digest(raw.as_bytes());
     let mut hash = String::new();
     for byte in digest.iter().take(4) {
-        let _ = write!(&mut hash, "{byte:02x}");
+        hash.push_str(&format!("{byte:02x}"));
     }
-    format!("lapis-{trimmed}-{hash}")
+    hash
 }
 
 /// True when `key` is any inherited Herdr pane/session variable.

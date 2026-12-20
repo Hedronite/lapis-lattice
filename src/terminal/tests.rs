@@ -46,19 +46,26 @@ mod desktop_tests {
     ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
+    fn snapshot_text(manager: &mut TerminalManager, id: TerminalId) -> String {
+        let snap = manager.snapshot(id).expect("snapshot");
+        snap.lines
+            .iter()
+            .map(|line| {
+                let mut row: String = line.cells.iter().map(|c| c.text.as_str()).collect();
+                row.push('\n');
+                row
+            })
+            .collect()
+    }
+
+    /// Poll snapshots until `needle` appears.
+    ///
+    /// # Panics
+    /// Panics when the deadline expires before the output arrives.
     fn wait_for_text(manager: &mut TerminalManager, id: TerminalId, needle: &str) -> String {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let snap = manager.snapshot(id).expect("snapshot");
-            let text: String = snap
-                .lines
-                .iter()
-                .map(|line| {
-                    let mut row: String = line.cells.iter().map(|c| c.text.as_str()).collect();
-                    row.push('\n');
-                    row
-                })
-                .collect();
+            let text = snapshot_text(manager, id);
             if text.contains(needle) {
                 return text;
             }
@@ -288,8 +295,10 @@ mod desktop_tests {
     ///
     /// # Panics
     /// Panics only when a test or invariant assertion fails.
-    #[tokio::test]
-    async fn bridge_service_wires_terminal_methods() {
+    #[test]
+    fn bridge_service_wires_terminal_methods() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let _guard = runtime.enter();
         let root = std::env::temp_dir().join(format!("lapis-term-bridge-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("temp root");
         let vault = root.join("vault");
@@ -322,6 +331,92 @@ mod desktop_tests {
         service.terminal_resize(id, 90, 30, 10, 20).expect("bridge resize");
         service.terminal_close(id).expect("bridge close");
         assert!(service.terminal_snapshot(id).is_err());
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    /// Test helper documentation.
+    ///
+    /// # Panics
+    /// Panics only when a test assertion fails.
+    fn resolve_launch_covers_presets_and_tool_missing_errors() {
+        use std::path::PathBuf;
+        let mut tools = discover::Discoveries::default();
+        let mut request = TerminalSpawnRequest::default();
+        request.preset = TerminalLaunchPreset::KittyBrowser;
+        assert!(desktop::resolve_launch(&request, &tools).expect_err("kb missing").contains("kb"));
+        tools.kb = Some(PathBuf::from("/bin/kb"));
+        assert!(desktop::resolve_launch(&request, &tools).expect_err("ghostty missing").contains("Ghostty"));
+        let cases = [
+            (TerminalLaunchPreset::Fish, "fish"),
+            (TerminalLaunchPreset::Nushell, "nu"),
+            (TerminalLaunchPreset::Herdr, "herdr"),
+            (TerminalLaunchPreset::Zellij, "zellij"),
+            (TerminalLaunchPreset::Rex, "rex"),
+        ];
+        for (preset, needle) in cases {
+            request.preset = preset;
+            let error = desktop::resolve_launch(&request, &tools).expect_err("missing tool");
+            assert!(error.contains(needle), "{}: {error}", needle);
+        }
+        tools.fish = Some(PathBuf::from("/bin/fish"));
+        tools.nu = Some(PathBuf::from("/bin/nu"));
+        tools.herdr = Some(PathBuf::from("/bin/herdr"));
+        tools.zellij = Some(PathBuf::from("/bin/zellij"));
+        tools.rex = Some(PathBuf::from("/bin/rex"));
+        request.preset = TerminalLaunchPreset::Fish;
+        assert_eq!(
+            desktop::resolve_launch(&request, &tools).expect("fish").program,
+            PathBuf::from("/bin/fish")
+        );
+        request.preset = TerminalLaunchPreset::Nushell;
+        assert_eq!(desktop::resolve_launch(&request, &tools).expect("nu").program, PathBuf::from("/bin/nu"));
+        request.preset = TerminalLaunchPreset::Herdr;
+        let herdr = desktop::resolve_launch(&request, &tools).expect("herdr");
+        assert_eq!((herdr.program, herdr.args[0].as_str()), (PathBuf::from("/bin/herdr"), "--session"));
+        request.preset = TerminalLaunchPreset::Zellij;
+        assert_eq!(
+            desktop::resolve_launch(&request, &tools).expect("zellij").program,
+            PathBuf::from("/bin/zellij")
+        );
+        request.preset = TerminalLaunchPreset::Rex;
+        assert_eq!(desktop::resolve_launch(&request, &tools).expect("rex").args[0], "attach");
+        request.preset = TerminalLaunchPreset::DefaultShell;
+        request.mux = TerminalMuxKind::Herdr;
+        request.vault_root = "/vaults/Notes".into();
+        let muxed = desktop::resolve_launch(&request, &tools).expect("mux herdr");
+        assert_eq!(muxed.program, PathBuf::from("/bin/herdr"));
+        assert_eq!(muxed.args[0], "--session");
+        assert!(muxed.args[1].starts_with("lapis-Notes-"), "{:?}", muxed.args);
+        request.mux = TerminalMuxKind::None;
+        request.shell = Some("/bin/sh".into());
+        let direct = desktop::resolve_launch(&request, &tools).expect("direct shell");
+        assert_eq!(direct.program, PathBuf::from("/bin/sh"));
+        assert!(direct.args.is_empty());
+    }
+
+    #[test]
+    /// Test helper documentation.
+    ///
+    /// # Panics
+    /// Panics only when a test assertion fails.
+    fn prepare_command_applies_args_cwd_and_sanitized_env() {
+        let root = std::env::temp_dir().join(format!("lapis-term-prepare-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("temp root");
+        let launch = desktop::Launch {
+            program: std::path::PathBuf::from("/bin/sh"),
+            args: vec!["-c".into(), "true".into()],
+        };
+        let command = desktop::prepare_command(&launch, &root.display().to_string()).expect("command");
+        let argv: Vec<String> = command.get_argv().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(argv, vec!["/bin/sh", "-c", "true"]);
+        assert_eq!(command.get_cwd().map(std::ffi::OsString::as_os_str), Some(root.as_os_str()));
+        assert_eq!(command.get_env("TERM").and_then(std::ffi::OsStr::to_str), Some("xterm-256color"));
+        assert!(
+            desktop::prepare_command(&launch, "/definitely/not/a/dir")
+                .expect_err("bad cwd")
+                .contains("not a directory")
+        );
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 }
