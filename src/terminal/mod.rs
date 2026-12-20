@@ -50,30 +50,6 @@ pub fn caps_for_setting(setting: TerminalEngineKind) -> Result<TerminalCaps, Str
     }
 }
 
-/// Build a spawn request from `[terminal]` config and the caller's display size.
-pub fn request_from_config(
-    config: &crate::config::TerminalConfig,
-    vault_root: &str,
-    preset: TerminalLaunchPreset,
-    cols: u16,
-    rows: u16,
-    cell_width_px: u16,
-    cell_height_px: u16,
-) -> TerminalSpawnRequest {
-    TerminalSpawnRequest {
-        vault_root: vault_root.to_owned(),
-        preset,
-        engine: config.engine.into(),
-        mux: config.mux.into(),
-        shell: config.shell.clone(),
-        cols,
-        rows,
-        cell_width_px,
-        cell_height_px,
-        scrollback: config.scrollback(),
-    }
-}
-
 /// Shared manager used by the desktop `Service` bridge.
 pub fn shared_manager() -> &'static Mutex<TerminalManager> {
     static MANAGER: OnceLock<Mutex<TerminalManager>> = OnceLock::new();
@@ -149,11 +125,6 @@ mod desktop {
                 self.write(&response)?;
             }
             Ok(())
-        }
-
-        fn snapshot(&self) -> TerminalSnapshot {
-            let mut engine = self.engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            engine.snapshot()
         }
 
         fn shutdown(&mut self) {
@@ -262,7 +233,10 @@ mod desktop {
         pub fn snapshot(&mut self, id: TerminalId) -> Result<TerminalSnapshot, String> {
             let session =
                 self.sessions.get(&id).ok_or_else(|| format!("terminal session {} not found", id.0))?;
-            let mut snapshot = session.snapshot();
+            let mut snapshot = {
+                let mut engine = session.engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                engine.snapshot()
+            };
             self.snapshot_revision = self.snapshot_revision.saturating_add(1);
             snapshot.id = id;
             snapshot.revision = self.snapshot_revision;
@@ -323,7 +297,12 @@ mod desktop {
         let writer = Arc::new(Mutex::new(writer));
         let pgid = pair.master.process_group_leader().or_else(|| child.process_id().map(|pid| pid as i32));
         let killer = child.clone_killer();
-        spawn_reader(reader, Arc::clone(&engine), Arc::clone(&writer))?;
+        let thread_engine = Arc::clone(&engine);
+        let thread_writer = Arc::clone(&writer);
+        std::thread::Builder::new()
+            .name("lapis-terminal-reader".into())
+            .spawn(move || reader_loop(reader, thread_engine, thread_writer))
+            .map_err(|error| format!("spawn terminal reader: {error}"))?;
         Ok(Session {
             master: pair.master,
             writer,
@@ -358,7 +337,7 @@ mod desktop {
                 .map_err(|e| format!("create terminal temp dir {}: {e}", tmp.display()))?;
         }
         let inherited: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
-        discover::apply_child_env(&mut command, &inherited, data_dir.as_deref(), cfg!(target_os = "macos"));
+        discover::apply_child_env(&mut command, &inherited, data_dir.as_deref());
         Ok(command)
     }
 
@@ -366,18 +345,6 @@ mod desktop {
     ///
     /// # Errors
     /// Returns an error when the OS refuses to spawn the reader thread.
-    fn spawn_reader(
-        reader: Box<dyn Read + Send>,
-        engine: Arc<Mutex<Box<dyn engine::TerminalEngine + Send>>>,
-        writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    ) -> Result<(), String> {
-        std::thread::Builder::new()
-            .name("lapis-terminal-reader".into())
-            .spawn(move || reader_loop(reader, engine, writer))
-            .map(|_handle| ())
-            .map_err(|error| format!("spawn terminal reader: {error}"))
-    }
-
     /// Resolve the launch program and arguments from tools and presets.
     ///
     /// # Errors
@@ -387,70 +354,46 @@ mod desktop {
         tools: &discover::Discoveries,
     ) -> Result<Launch, String> {
         if request.preset == TerminalLaunchPreset::KittyBrowser {
-            return kitty_browser_error(tools);
+            if tools.kb.is_none() {
+                return Err("KittyBrowser (`kb`) was not found in PATH".into());
+            }
+            return Err("KittyBrowser requires the Ghostty engine, which is wired in G3".into());
         }
         let slug = discover::herdr_session_slug(Path::new(&request.vault_root));
         if let Some((program, args)) = discover::mux_command(request.preset, request.mux, tools, &slug) {
             return Ok(Launch { program, args });
         }
-        if let Some(program) = explicit_preset_program(request.preset, tools)? {
-            return Ok(Launch { program, args: Vec::new() });
-        }
-        let env_shell = std::env::var_os("SHELL");
-        let program = discover::choose_shell(request.shell.as_deref(), tools, env_shell.as_deref())?;
+        let program = preset_program(request.preset, tools, request.shell.as_deref())?;
         Ok(Launch { program, args: Vec::new() })
     }
 
-    /// Explain why KittyBrowser cannot launch yet in this build.
-    ///
     /// # Errors
-    /// Returns an error naming missing `kb` or missing Ghostty support.
-    fn kitty_browser_error(tools: &discover::Discoveries) -> Result<Launch, String> {
-        if tools.kb.is_none() {
-            return Err("KittyBrowser (`kb`) was not found in PATH".into());
-        }
-        Err("KittyBrowser requires the Ghostty engine, which is wired in G3".into())
-    }
-
-    /// Resolve a shell preset to its executable, if it names a shell.
-    ///
-    /// # Errors
-    /// Returns an error when a requested shell or mux preset is missing.
-    fn explicit_preset_program(
+    /// Returns an error when validation, I/O, or an external command fails.
+    fn preset_program(
         preset: TerminalLaunchPreset,
         tools: &discover::Discoveries,
-    ) -> Result<Option<std::path::PathBuf>, String> {
+        shell: Option<&str>,
+    ) -> Result<std::path::PathBuf, String> {
         if preset == TerminalLaunchPreset::Fish {
-            return tools.fish.clone().map(Some).ok_or_else(|| "fish was not found in PATH".into());
+            return tools.fish.clone().ok_or_else(|| "fish was not found in PATH".into());
         }
         if preset == TerminalLaunchPreset::Nushell {
             return tools
                 .nu
                 .clone()
-                .map(Some)
                 .ok_or_else(|| "nu was not found; install it with `lapis terminal install-nu`".into());
         }
-        missing_mux_program(preset, tools)
-    }
-
-    /// Report a missing explicit mux preset.
-    ///
-    /// # Errors
-    /// Returns an error naming the missing mux executable.
-    fn missing_mux_program(
-        preset: TerminalLaunchPreset,
-        tools: &discover::Discoveries,
-    ) -> Result<Option<std::path::PathBuf>, String> {
         if preset == TerminalLaunchPreset::Herdr {
-            return tools.herdr.clone().map(Some).ok_or_else(|| "herdr was not found in PATH".into());
+            return Err("herdr was not found in PATH".into());
         }
         if preset == TerminalLaunchPreset::Zellij {
-            return tools.zellij.clone().map(Some).ok_or_else(|| "zellij was not found in PATH".into());
+            return Err("zellij was not found in PATH".into());
         }
         if preset == TerminalLaunchPreset::Rex {
-            return tools.rex.clone().map(Some).ok_or_else(|| "rex was not found in PATH".into());
+            return Err("rex was not found in PATH".into());
         }
-        Ok(None)
+        let env_shell = std::env::var_os("SHELL");
+        discover::choose_shell(shell, tools, env_shell.as_deref())
     }
 
     fn normalized_size(request: &TerminalSpawnRequest) -> (u16, u16, u16, u16) {
@@ -484,19 +427,14 @@ mod desktop {
         writer: Arc<Mutex<Box<dyn Write + Send>>>,
     ) {
         let mut buf = [0u8; 8192];
-        while let Some(n) = read_chunk(&mut reader, &mut buf) {
-            let Some(chunk) = buf.get(..n) else { continue };
-            forward_responses(&engine, &writer, chunk);
-        }
-    }
-
-    fn read_chunk(reader: &mut dyn Read, buf: &mut [u8]) -> Option<usize> {
         loop {
-            match reader.read(buf) {
-                Ok(0) => return None,
-                Ok(n) => return Some(n),
+            let n = match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => return None,
+            };
+            if let Some(chunk) = buf.get(..n) {
+                forward_responses(&engine, &writer, chunk);
             }
         }
     }

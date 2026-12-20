@@ -7,34 +7,6 @@ use lapis_desktop::services::{
 
 /// # Panics
 /// Panics only when a test or invariant assertion fails.
-#[test]
-fn request_from_config_maps_every_terminal_setting() {
-    let mut cfg = crate::config::TerminalConfig::default();
-    cfg.engine = crate::config::TerminalEngineSetting::Alacritty;
-    cfg.mux = crate::config::TerminalMuxSetting::Zellij;
-    cfg.shell = Some("nu".into());
-    cfg.scrollback = 9_999;
-    let req = request_from_config(&cfg, "/vault", TerminalLaunchPreset::Nushell, 100, 40, 8, 16);
-    assert_eq!(req.vault_root, "/vault");
-    assert_eq!(req.preset, TerminalLaunchPreset::Nushell);
-    assert_eq!(req.engine, TerminalEngineKind::Alacritty);
-    assert_eq!(req.mux, TerminalMuxKind::Zellij);
-    assert_eq!(req.shell.as_deref(), Some("nu"));
-    assert_eq!((req.cols, req.rows, req.cell_width_px, req.cell_height_px), (100, 40, 8, 16));
-    assert_eq!(req.scrollback, 9_999);
-    let default = request_from_config(
-        &crate::config::TerminalConfig::default(),
-        "/v",
-        TerminalLaunchPreset::DefaultShell,
-        0,
-        0,
-        0,
-        0,
-    );
-    assert_eq!(default.scrollback, 5_000);
-    assert_eq!(default.mux, TerminalMuxKind::Herdr);
-}
-
 #[cfg(feature = "desktop")]
 mod desktop_tests {
     use super::*;

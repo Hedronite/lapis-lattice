@@ -41,22 +41,20 @@ impl Osc7501Parser {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Osc7501State> {
         let mut out = Vec::new();
         for &byte in bytes {
-            self.consume(byte, &mut out);
+            self.state = match self.state {
+                Scan::Ground => {
+                    if byte == 0x1b {
+                        Scan::Esc
+                    } else {
+                        Scan::Ground
+                    }
+                }
+                Scan::Esc => self.esc(byte),
+                Scan::Osc => self.osc(byte, &mut out),
+                Scan::OscEsc => self.osc_esc(byte, &mut out),
+            };
         }
         out
-    }
-
-    fn consume(&mut self, byte: u8, out: &mut Vec<Osc7501State>) {
-        self.state = match self.state {
-            Scan::Ground => self.ground(byte),
-            Scan::Esc => self.esc(byte),
-            Scan::Osc => self.osc(byte, out),
-            Scan::OscEsc => self.osc_esc(byte, out),
-        };
-    }
-
-    fn ground(&mut self, byte: u8) -> Scan {
-        if byte == 0x1b { Scan::Esc } else { Scan::Ground }
     }
 
     fn esc(&mut self, byte: u8) -> Scan {
@@ -79,7 +77,14 @@ impl Osc7501Parser {
             }
             0x1b => Scan::OscEsc,
             _ => {
-                self.push(byte);
+                if !self.overflow {
+                    if self.body.len() >= MAX_SEQUENCE_BYTES {
+                        self.overflow = true;
+                        self.body.clear();
+                    } else {
+                        self.body.push(byte);
+                    }
+                }
                 Scan::Osc
             }
         }
@@ -98,18 +103,6 @@ impl Osc7501Parser {
                 Scan::Ground
             }
         }
-    }
-
-    fn push(&mut self, byte: u8) {
-        if self.overflow {
-            return;
-        }
-        if self.body.len() >= MAX_SEQUENCE_BYTES {
-            self.overflow = true;
-            self.body.clear();
-            return;
-        }
-        self.body.push(byte);
     }
 
     fn finish(&mut self, out: &mut Vec<Osc7501State>) {
@@ -154,22 +147,20 @@ fn collect_fields(text: &str) -> ReportFields {
 
 fn apply_field(fields: &mut ReportFields, key: &str, value: &str) {
     match key {
-        "state" => fields.kind = parse_kind(value),
+        "state" => {
+            fields.kind = match value {
+                "idle" => Some(Osc7501Kind::Idle),
+                "working" => Some(Osc7501Kind::Working),
+                "blocked" => Some(Osc7501Kind::Blocked),
+                "done" => Some(Osc7501Kind::Done),
+                "error" | "failed" => Some(Osc7501Kind::Failed),
+                _ => None,
+            }
+        }
         "label" => fields.label = Some(value.to_string()),
         "title" => fields.title = Some(decode_text(value)),
         "msg" => fields.message = Some(decode_text(value)),
         _ => {}
-    }
-}
-
-fn parse_kind(value: &str) -> Option<Osc7501Kind> {
-    match value {
-        "idle" => Some(Osc7501Kind::Idle),
-        "working" => Some(Osc7501Kind::Working),
-        "blocked" => Some(Osc7501Kind::Blocked),
-        "done" => Some(Osc7501Kind::Done),
-        "error" | "failed" => Some(Osc7501Kind::Failed),
-        _ => None,
     }
 }
 

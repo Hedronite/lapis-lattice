@@ -5,9 +5,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::color::Colors;
+use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color as AnsiColor, CursorShape, NamedColor, Processor, Rgb};
 use lapis_desktop::services::{
@@ -40,67 +42,23 @@ const ANSI: [TerminalColor; 16] = [
 ];
 
 type ColorFormatter = Arc<dyn Fn(Rgb) -> String + Send + Sync + 'static>;
-type SizeFormatter = Arc<dyn Fn(WindowSize) -> String + Send + Sync + 'static>;
 
 enum PendingReply {
     Written(Vec<u8>),
     Color(usize, ColorFormatter),
-    Size(SizeFormatter),
-}
-
-#[derive(Default)]
-struct ListenerState {
-    window: Option<WindowSize>,
-    replies: Vec<PendingReply>,
 }
 
 #[derive(Clone, Default)]
-struct Listener {
-    shared: Arc<Mutex<ListenerState>>,
-}
-
-impl Listener {
-    fn set_window(&self, window: WindowSize) {
-        let mut state = self.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.window = Some(window);
-    }
-
-    fn drain(&self) -> (Vec<PendingReply>, Option<WindowSize>) {
-        let mut state = self.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        (std::mem::take(&mut state.replies), state.window)
-    }
-}
+struct Listener(Arc<Mutex<Vec<PendingReply>>>);
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
-        let mut state = self.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match event {
-            Event::PtyWrite(text) => state.replies.push(PendingReply::Written(text.into_bytes())),
-            Event::ColorRequest(index, formatter) => {
-                state.replies.push(PendingReply::Color(index, formatter))
-            }
-            Event::TextAreaSizeRequest(formatter) => state.replies.push(PendingReply::Size(formatter)),
-            _ => {}
-        }
-    }
-}
-
-struct Size {
-    columns: usize,
-    screen_lines: usize,
-}
-
-impl Dimensions for Size {
-    fn total_lines(&self) -> usize {
-        self.screen_lines
-    }
-
-    fn screen_lines(&self) -> usize {
-        self.screen_lines
-    }
-
-    fn columns(&self) -> usize {
-        self.columns
+        let reply = match event {
+            Event::PtyWrite(text) => PendingReply::Written(text.into_bytes()),
+            Event::ColorRequest(index, formatter) => PendingReply::Color(index, formatter),
+            _ => return,
+        };
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(reply);
     }
 }
 
@@ -108,24 +66,12 @@ impl Dimensions for Size {
 pub struct AlacrittyEngine {
     term: Term<Listener>,
     parser: Processor,
-    listener: Listener,
+    replies: Arc<Mutex<Vec<PendingReply>>>,
     cols: u16,
     rows: u16,
-    cell_w_px: u16,
-    cell_h_px: u16,
     revision: u64,
     osc: Osc7501Parser,
     osc_state: Option<Osc7501State>,
-}
-
-impl std::fmt::Debug for AlacrittyEngine {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AlacrittyEngine")
-            .field("cols", &self.cols)
-            .field("rows", &self.rows)
-            .field("revision", &self.revision)
-            .finish_non_exhaustive()
-    }
 }
 
 impl AlacrittyEngine {
@@ -133,41 +79,26 @@ impl AlacrittyEngine {
     pub fn new(cols: u16, rows: u16, scrollback: usize) -> Self {
         let cols = cols.max(2);
         let rows = rows.max(1);
-        let listener = Listener::default();
+        let replies = Arc::new(Mutex::new(Vec::new()));
+        let listener = Listener(Arc::clone(&replies));
         let config =
             Config { scrolling_history: scrollback.min(50_000), kitty_keyboard: true, ..Config::default() };
-        let size = Size { columns: usize::from(cols), screen_lines: usize::from(rows) };
-        let term = Term::new(config, &size, listener.clone());
-        listener.set_window(WindowSize { num_lines: rows, num_cols: cols, cell_width: 10, cell_height: 20 });
+        let term = Term::new(config, &TermSize::new(usize::from(cols), usize::from(rows)), listener);
         Self {
             term,
             parser: Processor::new(),
-            listener,
+            replies,
             cols,
             rows,
-            cell_w_px: 10,
-            cell_h_px: 20,
             revision: 0,
             osc: Osc7501Parser::new(),
             osc_state: None,
-        }
-    }
-
-    fn window_size(&self) -> WindowSize {
-        WindowSize {
-            num_lines: self.rows,
-            num_cols: self.cols,
-            cell_width: self.cell_w_px,
-            cell_height: self.cell_h_px,
         }
     }
 }
 
 impl TerminalEngine for AlacrittyEngine {
     fn feed(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
         for report in self.osc.feed(bytes) {
             self.osc_state = Some(report);
         }
@@ -175,52 +106,45 @@ impl TerminalEngine for AlacrittyEngine {
         self.revision = self.revision.saturating_add(1);
     }
 
-    fn resize(&mut self, cols: u16, rows: u16, cell_w_px: u16, cell_h_px: u16) {
-        let cols = cols.max(2);
-        let rows = rows.max(1);
-        self.cols = cols;
-        self.rows = rows;
-        self.cell_w_px = cell_w_px.max(1);
-        self.cell_h_px = cell_h_px.max(1);
-        self.term.resize(Size { columns: usize::from(cols), screen_lines: usize::from(rows) });
-        self.listener.set_window(self.window_size());
+    fn resize(&mut self, cols: u16, rows: u16, _cell_w_px: u16, _cell_h_px: u16) {
+        self.cols = cols.max(2);
+        self.rows = rows.max(1);
+        self.term.resize(TermSize::new(usize::from(self.cols), usize::from(self.rows)));
         self.revision = self.revision.saturating_add(1);
     }
 
     fn snapshot(&mut self) -> TerminalSnapshot {
-        let cols = Dimensions::columns(&self.term);
-        let rows = Dimensions::screen_lines(&self.term);
+        let columns = self.term.columns();
+        let row_count = self.term.screen_lines();
         let content = self.term.renderable_content();
         let default_foreground = resolve_color(AnsiColor::Named(NamedColor::Foreground), content.colors);
         let default_background = resolve_color(AnsiColor::Named(NamedColor::Background), content.colors);
         let palette = (0..256).map(|index| palette_color(index, content.colors)).collect();
         let mode = content.mode;
-        let cursor_shape = map_cursor_shape(content.cursor.shape);
+        let shape = map_cursor_shape(content.cursor.shape);
         let cursor = TerminalCursor {
             col: u16::try_from(content.cursor.point.column.0).unwrap_or(u16::MAX),
             row: u16::try_from(content.cursor.point.line.0).unwrap_or(0),
-            visible: cursor_shape != TerminalCursorShape::Hidden,
-            shape: cursor_shape,
+            visible: shape != TerminalCursorShape::Hidden,
+            shape,
         };
-        drop(content);
-        let mut lines: Vec<TerminalRow> = Vec::with_capacity(rows);
-        let content = self.term.renderable_content();
-        let mut cells = Vec::with_capacity(cols);
+        let mut lines: Vec<TerminalRow> = Vec::new();
+        let mut cells = Vec::new();
         let mut wrapped = false;
+        let colors = content.colors;
         for item in content.display_iter {
             wrapped = item.cell.flags.contains(Flags::WRAPLINE);
-            cells.push(cell_snapshot(item.cell, content.colors));
-            if cells.len() == cols {
+            cells.push(cell_snapshot(item.cell, colors));
+            if cells.len() == columns {
                 lines.push(TerminalRow { cells: std::mem::take(&mut cells), wrapped });
-                cells = Vec::with_capacity(cols);
             }
         }
         if !cells.is_empty() {
             lines.push(TerminalRow { cells, wrapped });
         }
-        while lines.len() < rows {
+        while lines.len() < row_count {
             lines.push(TerminalRow {
-                cells: vec![blank_cell(default_foreground, default_background); cols],
+                cells: vec![blank_cell(default_foreground, default_background); columns],
                 wrapped: false,
             });
         }
@@ -243,7 +167,8 @@ impl TerminalEngine for AlacrittyEngine {
     }
 
     fn take_responses(&mut self) -> Vec<Vec<u8>> {
-        let (replies, window) = self.listener.drain();
+        let replies =
+            std::mem::take(&mut *self.replies.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         let mut written = Vec::with_capacity(replies.len());
         for reply in replies {
             match reply {
@@ -251,10 +176,6 @@ impl TerminalEngine for AlacrittyEngine {
                 PendingReply::Color(index, formatter) => {
                     let color = palette_color(index, self.term.colors());
                     written.push(formatter(Rgb { r: color.r, g: color.g, b: color.b }).into_bytes());
-                }
-                PendingReply::Size(formatter) => {
-                    let window = window.unwrap_or_else(|| self.window_size());
-                    written.push(formatter(window).into_bytes());
                 }
             }
         }
@@ -316,7 +237,7 @@ fn blank_cell(foreground: TerminalColor, background: TerminalColor) -> TerminalC
     }
 }
 
-fn cell_snapshot(cell: &Cell, colors: &alacritty_terminal::term::color::Colors) -> TerminalCell {
+fn cell_snapshot(cell: &Cell, colors: &Colors) -> TerminalCell {
     let mut text = String::new();
     text.push(cell.c);
     if let Some(extra) = cell.zerowidth() {
@@ -329,9 +250,9 @@ fn cell_snapshot(cell: &Cell, colors: &alacritty_terminal::term::color::Colors) 
         text,
         foreground: resolve_color(cell.fg, colors),
         background: resolve_color(cell.bg, colors),
-        bold: flags.intersects(Flags::BOLD | Flags::BOLD_ITALIC),
-        dim: flags.intersects(Flags::DIM | Flags::DIM_BOLD),
-        italic: flags.intersects(Flags::ITALIC | Flags::BOLD_ITALIC),
+        bold: flags.contains(Flags::BOLD),
+        dim: flags.contains(Flags::DIM),
+        italic: flags.contains(Flags::ITALIC),
         underline: flags.intersects(Flags::ALL_UNDERLINES),
         inverse: flags.contains(Flags::INVERSE),
         hidden: flags.contains(Flags::HIDDEN),
@@ -341,7 +262,7 @@ fn cell_snapshot(cell: &Cell, colors: &alacritty_terminal::term::color::Colors) 
     }
 }
 
-fn resolve_color(color: AnsiColor, colors: &alacritty_terminal::term::color::Colors) -> TerminalColor {
+fn resolve_color(color: AnsiColor, colors: &Colors) -> TerminalColor {
     match color {
         AnsiColor::Spec(rgb) => TerminalColor::new(rgb.r, rgb.g, rgb.b),
         AnsiColor::Named(named) => palette_color(named as usize, colors),
@@ -349,48 +270,28 @@ fn resolve_color(color: AnsiColor, colors: &alacritty_terminal::term::color::Col
     }
 }
 
-fn palette_color(index: usize, colors: &alacritty_terminal::term::color::Colors) -> TerminalColor {
+fn palette_color(index: usize, colors: &Colors) -> TerminalColor {
     if let Some(rgb) = colors[index] {
         return TerminalColor::new(rgb.r, rgb.g, rgb.b);
     }
     match index {
         0..=15 => ANSI.get(index).copied().unwrap_or(DEFAULT_FG),
-        16..=231 => cube_color(index - 16),
-        232..=255 => gray_color(index - 232),
-        named => named_color(named),
-    }
-}
-
-fn cube_color(index: usize) -> TerminalColor {
-    let levels = [0u8, 95, 135, 175, 215, 255];
-    let level = |slot: usize| levels.get(slot).copied().unwrap_or(0);
-    let r = index / 36;
-    let g = (index % 36) / 6;
-    let b = index % 6;
-    TerminalColor::new(level(r), level(g), level(b))
-}
-
-fn gray_color(index: usize) -> TerminalColor {
-    let value = u8::try_from(8 + index * 10).unwrap_or(u8::MAX);
-    TerminalColor::new(value, value, value)
-}
-
-fn dim(color: TerminalColor) -> TerminalColor {
-    let channel = |value: u8| u8::try_from(u16::from(value) * 2 / 3).unwrap_or(u8::MAX);
-    TerminalColor::new(channel(color.r), channel(color.g), channel(color.b))
-}
-
-fn named_color(index: usize) -> TerminalColor {
-    match index {
-        x if x == NamedColor::Foreground as usize => DEFAULT_FG,
-        x if x == NamedColor::Background as usize => DEFAULT_BG,
-        x if x == NamedColor::Cursor as usize => DEFAULT_FG,
-        x if x == NamedColor::BrightForeground as usize => DEFAULT_FG,
-        x if x == NamedColor::DimForeground as usize => dim(DEFAULT_FG),
-        x if (NamedColor::DimBlack as usize..=NamedColor::DimWhite as usize).contains(&x) => {
-            let base = x - NamedColor::DimBlack as usize;
-            ANSI.get(base).copied().map(dim).unwrap_or(DEFAULT_FG)
+        16..=231 => {
+            let levels = [0u8, 95, 135, 175, 215, 255];
+            let n = index - 16;
+            let level = |slot: usize| levels.get(slot).copied().unwrap_or(0);
+            TerminalColor::new(level(n / 36), level((n % 36) / 6), level(n % 6))
         }
+        232..=255 => {
+            let value = u8::try_from(8 + (index - 232) * 10).unwrap_or(u8::MAX);
+            TerminalColor::new(value, value, value)
+        }
+        257 => DEFAULT_BG,
+        259..=266 => {
+            let base = ANSI.get(index - 259).copied().unwrap_or(DEFAULT_FG);
+            TerminalColor::new(base.r / 2, base.g / 2, base.b / 2)
+        }
+        268 => TerminalColor::new(DEFAULT_FG.r / 2, DEFAULT_FG.g / 2, DEFAULT_FG.b / 2),
         _ => DEFAULT_FG,
     }
 }
@@ -399,6 +300,8 @@ fn named_color(index: usize) -> TerminalColor {
 mod tests {
     use super::*;
 
+    /// # Panics
+    /// Panics when snapshot assertions fail.
     fn text_of(snapshot: &TerminalSnapshot) -> String {
         snapshot
             .lines
@@ -410,9 +313,8 @@ mod tests {
             .join("\n")
     }
 
-    /// # Panics
-    /// Panics only when a test or invariant assertion fails.
     #[test]
+    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn feeds_text_cursor_colors_and_attributes() {
         let mut engine = AlacrittyEngine::new(10, 3, 100);
         assert_eq!(engine.engine_kind(), TerminalEngineKind::Alacritty);
@@ -432,9 +334,8 @@ mod tests {
         assert!(engine.capabilities().osc7501);
     }
 
-    /// # Panics
-    /// Panics only when a test or invariant assertion fails.
     #[test]
+    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn styles_wide_and_combining_cells_and_modes() {
         let mut engine = AlacrittyEngine::new(8, 2, 100);
         engine.feed(b"\x1b[1;3;4;9;31mX\xe2\x80\x8by\xe4\xb8\xad\x1b[0m");
@@ -469,32 +370,23 @@ mod tests {
         assert!(snap.cursor.visible);
     }
 
-    /// # Panics
-    /// Panics only when a test or invariant assertion fails.
     #[test]
-    fn queues_da1_cursor_size_and_color_replies() {
+    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
+    fn queues_da1_cursor_and_color_replies() {
         let mut engine = AlacrittyEngine::new(10, 4, 100);
-        engine.feed(b"\x1b[c\x1b[6n\x1b[14t\x1b]10;?\x1b\\\x1b]11;?\x1b\\");
+        engine.feed(b"\x1b[c\x1b[6n\x1b]10;?\x1b\\\x1b]11;?\x1b\\");
         let responses = engine
             .take_responses()
             .into_iter()
             .map(|b| String::from_utf8(b).expect("utf8"))
             .collect::<Vec<_>>();
-        assert_eq!(responses.len(), 5, "{responses:?}");
+        assert_eq!(responses.len(), 4, "{responses:?}");
         assert_eq!(responses[0], "\x1b[?6c");
         assert_eq!(responses[1], "\x1b[1;1R");
-        assert_eq!(responses[2], "\x1b[4;80;100t");
-        assert_eq!(responses[3], "\x1b]10;rgb:d8d8/dede/e9e9\x1b\\");
-        assert_eq!(responses[4], "\x1b]11;rgb:1e1e/1f1f/2929\x1b\\");
+        assert_eq!(responses[2], "\x1b]10;rgb:d8d8/dede/e9e9\x1b\\");
+        assert_eq!(responses[3], "\x1b]11;rgb:1e1e/1f1f/2929\x1b\\");
         assert!(engine.take_responses().is_empty());
         engine.resize(20, 5, 9, 18);
-        engine.feed(b"\x1b[14t");
-        let size = engine
-            .take_responses()
-            .into_iter()
-            .map(|b| String::from_utf8(b).expect("utf8"))
-            .collect::<Vec<_>>();
-        assert_eq!(size[0], "\x1b[4;90;180t");
         engine.feed(b"\x1b]4;1;rgb:12/34/56\x1b\\\x1b[31mX");
         let snap = engine.snapshot();
         assert_eq!(snap.lines[0].cells[0].foreground, TerminalColor::new(0x12, 0x34, 0x56));
@@ -504,9 +396,8 @@ mod tests {
         assert!(color.contains("abab/cdcd/efef"), "{color}");
     }
 
-    /// # Panics
-    /// Panics only when a test or invariant assertion fails.
     #[test]
+    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn resize_scrollback_and_osc7501_status() {
         let mut engine = AlacrittyEngine::new(5, 2, 20);
         engine.feed(b"a\r\nb\r\nc\r\nd\r\ne");
@@ -531,30 +422,32 @@ mod tests {
         assert_eq!(engine.take_responses().len(), 0);
     }
 
-    /// # Panics
-    /// Panics only when a test or invariant assertion fails.
     #[test]
+    #[expect(clippy::missing_panics_doc, reason = "test assertions")]
     fn palette_edges_and_cursor_shapes_and_wrapping() {
         let mut engine = AlacrittyEngine::new(10, 2, 10);
-        engine.feed(b"\x1b[38;5;196mA\x1b[38;5;232mB\x1b[39m\x1b[2J\x1b[1;1H");
+        engine.feed(b"\x1b[2J\x1b[1;1H");
         let snap = engine.snapshot();
         assert_eq!(snap.lines[0].cells[0].text, " ");
-        assert_eq!(cube_color(0), TerminalColor::new(0, 0, 0));
-        assert_eq!(cube_color(215), TerminalColor::new(255, 255, 255));
-        assert_eq!(gray_color(23), TerminalColor::new(238, 238, 238));
-        assert_eq!(named_color(NamedColor::Foreground as usize), DEFAULT_FG);
-        assert_eq!(named_color(NamedColor::Background as usize), DEFAULT_BG);
-        assert_eq!(named_color(NamedColor::Cursor as usize), DEFAULT_FG);
-        assert_eq!(named_color(NamedColor::BrightForeground as usize), DEFAULT_FG);
-        assert_eq!(named_color(NamedColor::DimForeground as usize), dim(DEFAULT_FG));
-        assert_eq!(named_color(NamedColor::DimRed as usize), dim(ANSI[1]));
-        assert_eq!(named_color(999), DEFAULT_FG);
+        let colors = Colors::default();
+        assert_eq!(palette_color(16, &colors), TerminalColor::new(0, 0, 0));
+        assert_eq!(palette_color(231, &colors), TerminalColor::new(255, 255, 255));
+        assert_eq!(palette_color(255, &colors), TerminalColor::new(238, 238, 238));
+        assert_eq!(palette_color(NamedColor::Foreground as usize, &colors), DEFAULT_FG);
+        assert_eq!(palette_color(NamedColor::Background as usize, &colors), DEFAULT_BG);
+        assert_eq!(
+            palette_color(NamedColor::DimRed as usize, &colors),
+            TerminalColor::new(205 / 2, 49 / 2, 49 / 2)
+        );
+        assert_eq!(
+            palette_color(NamedColor::DimForeground as usize, &colors),
+            TerminalColor::new(108, 111, 116)
+        );
         assert_eq!(map_cursor_shape(CursorShape::Underline), TerminalCursorShape::Underline);
         assert_eq!(map_cursor_shape(CursorShape::Beam), TerminalCursorShape::Beam);
         assert_eq!(map_cursor_shape(CursorShape::HollowBlock), TerminalCursorShape::HollowBlock);
         engine.feed(b"0123456789ABCDEFGHIJ");
         let snap = engine.snapshot();
         assert!(snap.lines[0].wrapped, "wrapped flag set on last cell");
-        let _ = format!("{:?}", engine);
     }
 }
