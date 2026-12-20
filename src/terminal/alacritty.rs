@@ -346,6 +346,8 @@ mod tests {
         snapshot.lines.get(index).expect("row")
     }
 
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn cell(snapshot: &TerminalSnapshot, row_index: usize, cell_index: usize) -> &TerminalCell {
         row(snapshot, row_index).cells.get(cell_index).expect("cell")
     }
@@ -362,6 +364,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn feeds_text_cursor_colors_and_attributes() {
         let mut engine = AlacrittyEngine::new(10, 3, 100);
         assert_eq!(engine.engine_kind(), TerminalEngineKind::Alacritty);
@@ -383,6 +387,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn styles_wide_and_combining_cells_and_modes() {
         let mut engine = AlacrittyEngine::new(8, 2, 100);
         engine.feed(b"\x1b[1;3;4;9;31mX\xe2\x80\x8by\xe4\xb8\xad\x1b[0m");
@@ -424,6 +430,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn queues_da1_cursor_and_color_replies() {
         let mut engine = AlacrittyEngine::new(10, 4, 100);
         engine.feed(b"\x1b[c\x1b[6n\x1b]10;?\x1b\\\x1b]11;?\x1b\\");
@@ -449,6 +457,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn resize_scrollback_and_osc7501_status() {
         let mut engine = AlacrittyEngine::new(5, 2, 20);
         engine.feed(b"a\r\nb\r\nc\r\nd\r\ne");
@@ -474,6 +484,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn palette_edges_and_cursor_shapes_and_wrapping() {
         let mut engine = AlacrittyEngine::new(10, 2, 10);
         engine.feed(b"\x1b[2J\x1b[1;1H");

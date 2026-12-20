@@ -293,6 +293,8 @@ pub(crate) fn mux_command(
 mod tests {
     use super::*;
 
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn temp_dir(label: &str) -> PathBuf {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -302,6 +304,8 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn write_exe(path: &Path, body: &str) {
         use std::os::unix::fs::PermissionsExt;
         if let Some(parent) = path.parent() {
@@ -312,6 +316,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn data_dir_uses_platform_rules() {
         let home = Path::new("/home/operator");
         assert_eq!(
@@ -335,6 +341,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn search_dirs_keep_path_order_and_append_fallbacks() {
         let home = Path::new("/home/me");
         let dirs = search_dirs(Some(OsStr::new("/a:/b:/a")), Some(home), true);
@@ -350,6 +358,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn discover_reads_executables_and_nu_data_fallback() {
         let root = temp_dir("tools");
         let bin = root.join("path");
@@ -374,6 +384,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn choose_shell_precedes_fish_nu_shell_then_sh() {
         let mut d = Discoveries::default();
         let fish = PathBuf::from("/opt/fish");
@@ -402,6 +414,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn choose_shell_checks_absolute_config_paths() {
         let root = temp_dir("shell");
         let exe = root.join("myshell");
@@ -424,6 +438,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn herdr_session_slug_is_safe_for_arbitrary_paths() {
         let long = format!("/vaults/{}", "a".repeat(300));
         for case in [
@@ -458,6 +474,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn herdr_keys_and_child_path_and_tmpdir() {
         let inherited = vec![
             (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
@@ -474,6 +492,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn mux_command_maps_presets_and_falls_back_when_missing() {
         use lapis_desktop::services::TerminalLaunchPreset as Preset;
         let mut d = Discoveries::default();
@@ -508,6 +528,8 @@ mod tests {
     }
 
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn data_dir_and_discover_all_match_process_environment() {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let xdg = std::env::var_os("XDG_DATA_HOME");
@@ -520,6 +542,8 @@ mod tests {
 
     #[cfg(feature = "desktop")]
     #[test]
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn apply_child_env_strips_all_herdr_and_sets_clean_fields() {
         let inherited = vec![
             (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),

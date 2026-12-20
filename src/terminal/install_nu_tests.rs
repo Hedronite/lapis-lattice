@@ -55,6 +55,8 @@ fn standard_fixture(label: &str) -> (PathBuf, PathBuf) {
     (dir, archive)
 }
 
+/// # Panics
+/// Panics when a test assertion fails.
 fn sha_of(path: &Path) -> String {
     let mut file = fs::File::open(path).expect("open fixture");
     let mut bytes = Vec::new();
@@ -67,6 +69,8 @@ fn sha_of(path: &Path) -> String {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn pins_are_complete_and_unknown_platform_refused() {
     assert_eq!(
         current_pin().expect("supported host"),
@@ -78,6 +82,8 @@ fn pins_are_complete_and_unknown_platform_refused() {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn checksum_mismatch_leaves_destination_untouched() {
     let (dir, archive) = standard_fixture("sha");
     let dest = dir.join("dest");
@@ -99,6 +105,8 @@ fn checksum_mismatch_leaves_destination_untouched() {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn positive_install_extracts_only_allowed_files_and_smokes_version() {
     let (dir, archive) = standard_fixture("positive");
     let digest = sha_of(&archive);
@@ -124,6 +132,8 @@ fn positive_install_extracts_only_allowed_files_and_smokes_version() {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn listing_validation_rejects_unsafe_paths_links_and_non_regular_entries() {
     for bad in ["../evil", "/absolute", "a/./b", "a//b", "a\\b", "a\0b", ""] {
         assert!(validate_name(bad).is_err(), "path {bad:?} must be rejected");
@@ -148,6 +158,8 @@ fn listing_validation_rejects_unsafe_paths_links_and_non_regular_entries() {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn fixtures_cover_missing_nested_and_outside_roots() {
     let dir = temp_root("fixtures");
     let parent = dir.join("src");
@@ -176,6 +188,8 @@ fn fixtures_cover_missing_nested_and_outside_roots() {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn fixtures_cover_corrupt_empty_and_link_archives() {
     let dir = temp_root("fixtures-links");
     let missing = dir.join("missing.tar.gz");
@@ -214,6 +228,8 @@ fn fixtures_cover_corrupt_empty_and_link_archives() {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn download_and_publish_failure_paths_are_covered() {
     let (dir, archive) = standard_fixture("download");
     let digest = sha_of(&archive);
@@ -249,6 +265,8 @@ fn download_and_publish_failure_paths_are_covered() {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn smoke_and_tool_failures_are_reported_with_context() {
     let dir = temp_root("tools");
     let wrong = dir.join("wrong");
@@ -274,6 +292,8 @@ fn smoke_and_tool_failures_are_reported_with_context() {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn entry_validation_guards_are_covered() {
     let mut root = None;
     let mut seen = Seen::default();
@@ -304,6 +324,8 @@ fn entry_validation_guards_are_covered() {
 }
 
 #[test]
+/// # Panics
+/// Panics when a test assertion fails.
 fn finish_guards_cover_missing_flags() {
     assert_eq!(
         finish_archive(Some("root".into()), &Seen { nu: true, license: true }).expect("complete"),

@@ -74,6 +74,8 @@ mod desktop_tests {
         );
     }
 
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn spawn_default_shell(root: &std::path::Path) -> (TerminalManager, TerminalId) {
         let mut manager = TerminalManager::new();
         let mut request = shell_request("", "/bin/sh");
@@ -148,6 +150,8 @@ mod desktop_tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
+    /// # Panics
+    /// Panics when a test assertion fails.
     fn spawn_sleeper(manager: &mut TerminalManager, root: &std::path::Path, name: &str) -> (TerminalId, i32) {
         let path = script(root, name, "#!/bin/sh\nsleep 60 &\necho \"grandchild=$!\"\nsleep 60\n");
         let mut request = shell_request("", &path.to_string_lossy());
