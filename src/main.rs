@@ -40,6 +40,8 @@ mod stale;
 mod tasks;
 mod taxonomy;
 mod templates;
+mod terminal;
+mod terminal_args;
 mod tome_args;
 #[cfg(feature = "tome")]
 mod tome_cmd;
@@ -112,6 +114,9 @@ async fn run(cli: Cli) -> Result<()> {
     if let Some(Command::PdfRender(args)) = &cli.subcommand {
         return pdf_render::worker(args).map_err(LapisError::Internal);
     }
+    if let Some(Command::Terminal(args)) = &cli.subcommand {
+        return crate::terminal_args::run(args);
+    }
     let cfg = config::load()?;
     let vault_flag = cli.global.vault.clone();
     let lattice_flag = cli.global.lattice.clone();
@@ -137,7 +142,7 @@ async fn run(cli: Cli) -> Result<()> {
 async fn dispatch(ctx: Ctx, cmd: Command) -> Result<()> {
     match cmd {
         Command::PdfRender(_) => unreachable!("PDF worker is handled before configuration"),
-        Command::Init(_) => unreachable!("init is handled before vault resolve"),
+        Command::Init(_) | Command::Terminal(_) => unreachable!("init/terminal handled before vault resolve"),
         Command::Plugin { .. } => unreachable!("plugins are handled before vault resolve"),
         Command::Vault { command: VaultCommand::Info } => vault_info(&ctx).await,
         Command::Search(args) => search(&ctx, args).await,
