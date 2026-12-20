@@ -444,7 +444,6 @@ mod desktop {
     }
 }
 
-#[cfg_attr(feature = "desktop", allow(dead_code))]
 mod stub {
     use super::{DESKTOP_ONLY, TerminalId, TerminalSnapshot, TerminalSpawnRequest};
 
