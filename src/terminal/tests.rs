@@ -370,20 +370,14 @@ mod desktop_tests {
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 
-    struct FlakyReader(Vec<std::io::Result<&'static str>>);
+    struct FlakyReader(std::vec::IntoIter<std::io::Result<&'static str>>);
 
     impl std::io::Read for FlakyReader {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if self.0.is_empty() {
-                return Ok(0);
-            }
-            match self.0.remove(0) {
-                Ok(data) => {
-                    buf[..data.len()].copy_from_slice(data.as_bytes());
-                    Ok(data.len())
-                }
-                Err(error) => Err(error),
-            }
+            let item = self.0.next().transpose()?;
+            let data = item.unwrap_or("");
+            let _ = buf.get_mut(..data.len()).map(|target| target.copy_from_slice(data.as_bytes()));
+            Ok(data.len())
         }
     }
 
@@ -401,7 +395,7 @@ mod desktop_tests {
             Ok("bad"),
             Ok(""),
         ];
-        let reader: Box<dyn std::io::Read + Send> = Box::new(FlakyReader(steps));
+        let reader: Box<dyn std::io::Read + Send> = Box::new(FlakyReader(steps.into_iter()));
         let engine: Arc<Mutex<Box<dyn TerminalEngine + Send>>> =
             Arc::new(Mutex::new(Box::new(AlacrittyEngine::new(8, 2, 10))));
         let writer: Arc<Mutex<Box<dyn std::io::Write + Send>>> = Arc::new(Mutex::new(Box::new(Vec::new())));
