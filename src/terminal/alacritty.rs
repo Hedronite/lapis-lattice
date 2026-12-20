@@ -155,7 +155,6 @@ impl TerminalEngine for AlacrittyEngine {
 
     fn snapshot(&mut self) -> TerminalSnapshot {
         let columns = self.term.columns();
-        let row_count = self.term.screen_lines();
         let content = self.term.renderable_content();
         let default_foreground = resolve_color(AnsiColor::Named(NamedColor::Foreground), content.colors);
         let default_background = resolve_color(AnsiColor::Named(NamedColor::Background), content.colors);
@@ -181,12 +180,6 @@ impl TerminalEngine for AlacrittyEngine {
         }
         if !cells.is_empty() {
             lines.push(TerminalRow { cells, wrapped });
-        }
-        while lines.len() < row_count {
-            lines.push(TerminalRow {
-                cells: vec![blank_cell(default_foreground, default_background); columns],
-                wrapped: false,
-            });
         }
         TerminalSnapshot {
             id: lapis_desktop::services::TerminalId(0),
@@ -264,23 +257,6 @@ fn map_cursor_shape(shape: CursorShape) -> TerminalCursorShape {
         CursorShape::Beam => TerminalCursorShape::Beam,
         CursorShape::HollowBlock => TerminalCursorShape::HollowBlock,
         CursorShape::Hidden => TerminalCursorShape::Hidden,
-    }
-}
-
-fn blank_cell(foreground: TerminalColor, background: TerminalColor) -> TerminalCell {
-    TerminalCell {
-        text: " ".into(),
-        foreground,
-        background,
-        bold: false,
-        dim: false,
-        italic: false,
-        underline: false,
-        inverse: false,
-        hidden: false,
-        strikeout: false,
-        wide: false,
-        wide_spacer: false,
     }
 }
 
