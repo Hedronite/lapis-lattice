@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Desktop terminal and packaging
+
+- Added host terminal core with PTY sessions, engine selection, tool discovery, vault-scoped Herdr sessions, and lazy Nushell `0.118.0` (MIT) install (`lapis terminal install-nu` or the terminal install button; SHA-256 verified, macOS ad-hoc signed, never bundled).
+- Added the GPUI bottom terminal drawer (`` Ctrl+` `` / `Cmd+J`) with tabs, drag resize, **Promote to Pane** / **Move to Drawer** shared live terminals, engine switcher pill (`Auto` / `Ghostty` / `Alacritty`), palette launchers, `KittyBrowser` (`kb`) on `GhosttyEngine`, and direct-pane OSC 7501 program-status indicator.
+- Added `GhosttyEngine` over pinned `libghostty-vt 1.1.0` with dynamic loading (`libloading`, strict absolute `LAPIS_GHOSTTY_VT_LIBRARY` override) and optional static linkage (`--features terminal-ghostty`), Kitty graphics from render-state image iterators keyed by image generation, 128 MiB storage cap, `t=d` + `t=t` enabled, `t=f`/`t=s` strictly disabled, `std::sync::Once` PNG decode with 16 MP / 64 MiB bounds, and animation ticking.
+- Added `[terminal]` configuration (`engine`, `mux`, `shell`, `scrollback`), Finder-safe `fish`/`$SHELL` launch, and removed the unused direct `flate2` dependency.
+- Added `scripts/ghostty-vt-runtime.py` (pinned Zig `0.17.0`, SHA-256-verified `libghostty-vt 1.1.0` tarballs, offline deps, dynamic symlink chain + `LICENSE` + `manifest.json`, optional `--static`, zero `.pc`/CMake files) and updated `bundle-macos.sh`, `install-desktop-linux.sh`, and `pack-release.yml` to ship slim desktop archives with preserved symlink chains and inside-out ad-hoc signatures plus zero bundled `nu`.
+
+
 ## 0.7.0 — 2026-12-19
 
 ### Desktop media

@@ -81,8 +81,14 @@ jobs:
         include:
           - triple: darwin-arm64
             os: macos-latest
+            zig_url: https://ziglang.org/download/0.17.0/zig-aarch64-macos-0.17.0.tar.xz
+            zig_sha256: b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
+            zig_target: aarch64-macos
           - triple: linux-x64
             os: ubuntu-latest
+            zig_url: https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz
+            zig_sha256: 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+            zig_target: x86_64-linux-gnu
     steps:
       - uses: actions/checkout@v4
       - id: toolchain
@@ -94,6 +100,43 @@ jobs:
       - name: assert Apple Silicon runner
         if: matrix.triple == 'darwin-arm64'
         run: test "$(uname -m)" = "arm64"
+      - name: cache Zig 0.17.0
+        uses: actions/cache@v4
+        with:
+          path: .tools/zig-0.17.0
+          key: zig-0.17.0-${{ matrix.triple }}
+      - name: provision Zig 0.17.0
+        env:
+          ZIG_URL: ${{ matrix.zig_url }}
+          ZIG_SHA256: ${{ matrix.zig_sha256 }}
+        run: |
+          if [[ ! -x .tools/zig-0.17.0/zig ]]; then
+            mkdir -p .tools/zig-0.17.0
+            curl -fsSL -o .tools/zig.tar.xz "$ZIG_URL"
+            python3 -c 'import hashlib, os, sys; got = hashlib.sha256(open(".tools/zig.tar.xz", "rb").read()).hexdigest(); expected = os.environ["ZIG_SHA256"]; sys.exit(f"Zig tarball checksum mismatch: expected {expected}, got {got}") if got != expected else None'
+            tar -xf .tools/zig.tar.xz -C .tools/zig-0.17.0 --strip-components=1
+            rm -f .tools/zig.tar.xz
+          fi
+          test "$(.tools/zig-0.17.0/zig version)" = "0.17.0"
+      - name: cache libghostty-vt 1.1.0 runtime
+        uses: actions/cache@v4
+        with:
+          path: |
+            dist/ghostty-vt
+            .cache/ghostty-vt
+          key: libghostty-vt-1.1.0-${{ matrix.triple }}-${{ hashFiles('scripts/ghostty-vt-runtime.py') }}
+      - name: prepare libghostty-vt runtime
+        run: |
+          python3 scripts/test_ghostty_vt_runtime.py
+          if [[ ! -f dist/ghostty-vt/manifest.json ]]; then
+            python3 scripts/ghostty-vt-runtime.py \
+              --out-dir dist/ghostty-vt \
+              --cache-dir .cache/ghostty-vt \
+              --zig .tools/zig-0.17.0/zig \
+              --target "${{ matrix.zig_target }}"
+          fi
+          test -f dist/ghostty-vt/manifest.json
+          test -z "$(find dist/ghostty-vt \( -name '*.pc' -o -name '*.cmake' -o -name CMakeLists.txt \) -print -quit)"
       # gpui on Linux draws through blade/Vulkan and talks wayland + x11.
       - name: system libraries
         if: matrix.triple == 'linux-x64'
@@ -113,10 +156,16 @@ jobs:
         run: python3 scripts/pdfium-runtime.py --platform mac-arm64 --destination dist/pdfium
       - name: bundle Lapis.app
         if: matrix.triple == 'darwin-arm64'
-        run: scripts/bundle-macos.sh --binary target/release/lapis --pdfium-dir dist/pdfium --out dist/Lapis.app
+        run: scripts/bundle-macos.sh --binary target/release/lapis --pdfium-dir dist/pdfium --ghostty-vt-dir dist/ghostty-vt --out dist/Lapis.app
       - name: verify bundled app
         if: matrix.triple == 'darwin-arm64'
-        run: codesign --verify --deep --strict dist/Lapis.app
+        run: |
+          codesign --verify --deep --strict dist/Lapis.app
+          test -f dist/Lapis.app/Contents/Frameworks/libghostty-vt.1.1.0.dylib
+          test -L dist/Lapis.app/Contents/Frameworks/libghostty-vt.1.dylib
+          test -L dist/Lapis.app/Contents/Frameworks/libghostty-vt.dylib
+          test -f dist/Lapis.app/Contents/Resources/licenses/libghostty-vt-LICENSE
+          test -z "$(find dist/Lapis.app -type f -name nu -print -quit)"
       - name: package macOS desktop
         if: matrix.triple == 'darwin-arm64'
         run: |
@@ -131,14 +180,26 @@ jobs:
         run: |
           mkdir -p dist/stage/pdfium
           install -m 0755 target/release/lapis dist/stage/lapis
+          install -m 0755 dist/ghostty-vt/lib/libghostty-vt.so.1.1.0 dist/stage/libghostty-vt.so.1.1.0
+          ln -s libghostty-vt.so.1.1.0 dist/stage/libghostty-vt.so.1
+          ln -s libghostty-vt.so.1 dist/stage/libghostty-vt.so
+          install -m 0644 dist/ghostty-vt/LICENSE dist/stage/libghostty-vt-LICENSE
+          install -m 0644 dist/ghostty-vt/manifest.json dist/stage/libghostty-vt-manifest.json
           install -m 0755 dist/stage-pdfium/libpdfium.so dist/stage/libpdfium.so
           cp -R dist/stage-pdfium/licenses dist/stage/pdfium/
           install -m 0644 dist/stage-pdfium/pdfium-runtime.json dist/stage/pdfium/pdfium-runtime.json
           install -m 0644 assets/desktop/lapis.desktop dist/stage/lapis.desktop
           install -m 0644 assets/lapis-app-icon.png dist/stage/lapis-app-icon.png
           install -m 0755 scripts/install-desktop-linux.sh dist/stage/install-desktop-linux.sh
+          test -z "$(find dist/stage -type f -name nu -print -quit)"
           tar -C dist/stage -czf dist/lapis-desktop-linux-x64.tar.gz \
-            lapis libpdfium.so pdfium lapis.desktop lapis-app-icon.png install-desktop-linux.sh
+            lapis libghostty-vt.so.1.1.0 libghostty-vt.so.1 libghostty-vt.so \
+            libghostty-vt-LICENSE libghostty-vt-manifest.json \
+            libpdfium.so pdfium lapis.desktop lapis-app-icon.png install-desktop-linux.sh
+          if tar -tzf dist/lapis-desktop-linux-x64.tar.gz | grep -Eq '(^|/)nu$'; then
+            echo "refusing to ship a bundled nu binary" >&2
+            exit 1
+          fi
           cd dist && shasum -a 256 lapis-desktop-linux-x64.tar.gz > lapis-desktop-linux-x64.tar.gz.sha256
       - uses: actions/upload-artifact@v4
         with:

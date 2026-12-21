@@ -112,18 +112,35 @@ codesign -s - -f ./lapis
 
 Desktop Release assets are separate from the CLI binaries:
 
-- `lapis-desktop-darwin-arm64.tar.gz` — `Lapis.app` with a 10-size `Lapis.icns`, optional bundled PDFium (`Contents/Frameworks/libpdfium.dylib` plus notices and `pdfium-runtime.json` under `Contents/Resources/pdfium/`) and nested ad-hoc signatures.
-- `lapis-desktop-linux-x64.tar.gz` — `lapis`, `libpdfium.so`, `pdfium/`, `lapis.desktop`, `lapis-app-icon.png` and `install-desktop-linux.sh`.
+- `lapis-desktop-darwin-arm64.tar.gz` — `Lapis.app` with a 10-size `Lapis.icns`, optional bundled PDFium (`Contents/Frameworks/libpdfium.dylib` plus notices and `pdfium-runtime.json` under `Contents/Resources/pdfium/`), bundled `libghostty-vt.1.1.0.dylib` with preserved `.1`/`.dylib` symlinks and license under `Contents/Resources/licenses/`, and inside-out ad-hoc signatures. No `nu` binary is bundled.
+- `lapis-desktop-linux-x64.tar.gz` — `lapis`, `libghostty-vt.so.1.1.0` with `.so.1`/`.so` symlinks, `libghostty-vt-LICENSE`, `libghostty-vt-manifest.json`, `libpdfium.so`, `pdfium/`, `lapis.desktop`, `lapis-app-icon.png` and `install-desktop-linux.sh`. No `nu` binary is bundled.
 
 Run `lapis init ~/Notes` once before launching from Finder: a Finder-launched app has no shell arguments, so the first-run config must already record the vault. From a source checkout:
 
 ```bash
 cargo build --release --locked --bin lapis --features desktop
+python3 scripts/ghostty-vt-runtime.py --out-dir dist/ghostty-vt --zig /path/to/zig-0.17.0
 python3 scripts/pdfium-runtime.py --platform mac-arm64 --destination dist/pdfium
-scripts/bundle-macos.sh --binary target/release/lapis --pdfium-dir dist/pdfium --install
+scripts/bundle-macos.sh --binary target/release/lapis --pdfium-dir dist/pdfium --ghostty-vt-dir dist/ghostty-vt --install
 ```
 
-`bundle-macos.sh --install` writes `/Applications/Lapis.app` unless `--out` is given. On Linux extract `lapis-desktop-linux-x64.tar.gz` and run its `install-desktop-linux.sh` (or build with `--features desktop`, prepare `python3 scripts/pdfium-runtime.py --platform linux-x64 --destination dist/pdfium-linux`, and run `scripts/install-desktop-linux.sh --pdfium-dir dist/pdfium-linux`). The Linux installer writes `lapis`, optional `libpdfium.so`/`pdfium/`, the hicolor icon and a rewritten `lapis.desktop` under the current user's directories.
+`scripts/ghostty-vt-runtime.py` verifies Zig `0.17.0` (via `--zig`, `ZIG`, or `zig-0.17.0`/`zig` on `PATH`), downloads and SHA-256-verifies the pinned `libghostty-vt 1.1.0` source and offline dependency tarballs, builds with `--system`, and emits only the dynamic library, relative symlink chain, MIT `LICENSE` and `manifest.json` (never `.pc` or CMake build files; pass `--static` to also copy `libghostty-vt.a` for `--features terminal-ghostty` builds). `bundle-macos.sh --install` writes `/Applications/Lapis.app` unless `--out` is given. On Linux extract `lapis-desktop-linux-x64.tar.gz` and run its `install-desktop-linux.sh` (or build with `--features desktop`, prepare `python3 scripts/ghostty-vt-runtime.py --out-dir dist/ghostty-vt`, `python3 scripts/pdfium-runtime.py --platform linux-x64 --destination dist/pdfium-linux`, and run `scripts/install-desktop-linux.sh --ghostty-vt-dir dist/ghostty-vt --pdfium-dir dist/pdfium-linux`). The Linux installer writes `lapis`, the sibling `libghostty-vt.so.1.1.0` chain + `libghostty-vt-LICENSE`, optional `libpdfium.so`/`pdfium/`, the hicolor icon and a rewritten `lapis.desktop` under the current user's directories.
+
+### Embedded terminal
+
+Desktop terminals live in a bottom drawer (`` Ctrl+` `` or `Cmd+J`) with tabs, drag-resizable height and session scrollback. **Promote to Pane** moves a live terminal into a workspace pane; **Move to Drawer** returns the same live session without respawning. The toolbar has a click-to-cycle **engine pill** (`Auto` → `Ghostty` → `Alacritty`); `Auto` prefers `GhosttyEngine` when `libghostty-vt` is available and falls back cleanly to the pure-Rust `AlacrittyEngine`, while an explicit Ghostty request reports a clear error when the runtime is unavailable. `[terminal]` in `~/.config/lapis/config.toml` configures:
+
+```toml
+[terminal]
+engine = "auto"      # "auto" | "ghostty" | "alacritty"
+mux = "herdr"        # "herdr" | "none" | "zellij" | "rex"
+shell = "auto"       # "auto" | "fish" | "nu" | absolute executable path
+scrollback = 5000    # clamped to 100..=50000
+```
+
+The default `herdr` mux degrades to a direct shell when absent; Herdr sessions are vault-scoped and `HERDR_*` variables are stripped from children. Palette actions launch shells, attach Herdr/Zellij/Rex, toggle the drawer and open `KittyBrowser` (`kb`) on `GhosttyEngine`. Kitty graphics draw strictly from the render-state image iterator with generation-keyed texture caching; direct (`t=d`, including zlib and PNG) and temporary-file (`t=t`, scoped to the child `TMPDIR` and auto-deleted) media are enabled, while local-file (`t=f`) and shared-memory (`t=s`) media are strictly disabled with error replies. Storage is capped at 128 MiB, PNG decode at 16 MP / 64 MiB (straight 8-bit RGBA), and graphics animations advance via the engine tick. Direct panes show an **OSC 7501 program-status pill** (idle/working/blocked/done/error) when a program reports status. `LAPIS_GHOSTTY_VT_LIBRARY` is a strict absolute override for the dynamic library; `--features terminal-ghostty` supports static linkage when built with `LAPIS_GHOSTTY_VT_STATIC_DIR`.
+
+On macOS a Finder-launched app has no shell path: Lapis prefers `fish` from its clean `PATH` and falls back to `$SHELL`/`/bin/sh`. **Nushell is never bundled**. The toolbar terminal card offers **Install Nushell 0.118.0 (MIT)** when `nu` is missing (also `lapis terminal install-nu`): it performs an explicitly confirmed download, SHA-256 verification, extraction, and macOS ad-hoc signing.
 
 macOS bundles are ad-hoc signed, not Developer ID notarized. If a browser download is quarantined, clear the flag and re-sign ad hoc:
 

@@ -108,3 +108,24 @@ Split right and Split below create up to four document panes arranged across or 
 Drag the dividers to resize. Reset layout resets divider sizes. Closing a pane keeps its document tab and unsaved edits; closing a dirty tab remains guarded. Graph temporarily replaces the document area and preserves its arrangement. Normal-exit session version two saves pane order, focused pane, direction and sizes; version-one sessions still load. Only visible panes are opened at startup, with missing files reported in their pane and available to retry. Hidden tabs stay lazy. Documents are not mounted twice, so two views cannot silently compete to save the same file.
 
 Nested pane layouts, same-file duplicate views, cross-platform native pane matrices and performance acceptance are still pending.
+
+
+## Embedded terminal
+
+The desktop owns a bottom terminal drawer and optional promoted terminal panes. Toggle the drawer with `` Ctrl+` `` or `Cmd+J`; drag its top edge to resize. Tabs start a direct shell or a configured multiplexer, and each tab owns a live PTY plus one terminal engine. **Promote to Pane** moves the live `Entity<TerminalView>` into the workspace pane grid; **Move to Drawer** moves it back without respawning the shell. The toolbar engine pill cycles `Auto` / `Ghostty` / `Alacritty` and restarts only the selected engine. `Auto` uses `GhosttyEngine` when `libghostty-vt` is linked or dynamically discoverable (strict absolute `LAPIS_GHOSTTY_VT_LIBRARY` override supported) and otherwise falls back to the pure-Rust `AlacrittyEngine`; `engine = "ghostty"` is strict and reports a clear error if unavailable. Capabilities advertised for Ghostty include Kitty graphics, Kitty keyboard, OSC 7501 status, and SGR-Pixels mouse reporting.
+
+`~/.config/lapis/config.toml` supports:
+
+```toml
+[terminal]
+engine = "auto"    # "auto" | "ghostty" | "alacritty"
+mux = "herdr"      # "herdr" | "none" | "zellij" | "rex"
+shell = "auto"     # "auto" | "fish" | "nu" | absolute executable path
+scrollback = 5000  # 100..=50000
+```
+
+The default `herdr` mux degrades cleanly to a direct shell when unavailable; Herdr launches are vault-scoped (`lapis-<slug>-<hash>`), and inherited `HERDR_*` variables are removed from every child. Command Palette actions provide `Terminal: Toggle Drawer`, new shell/Fish/Nushell tabs, engine switches (`Auto`, `Ghostty`, `Alacritty`), Herdr/Zellij/Rex attach actions, `KittyBrowser` (`kb`), and explicit `Install Nushell 0.118.0 (MIT)`.
+
+Kitty graphics follow the render-state image iterator (`IMAGE_ITERATOR=22`) and kitty storage (`KITTY_GRAPHICS=30`), keyed by the render-state image generation; RGB/RGBA/GRAY/GRAY_ALPHA inputs convert to straight-alpha BGRA. Direct (`t=d`, raw/zlib/PNG) and temporary-file (`t=t`, under the child `TMPDIR`, auto-deleted) media are enabled, while local-file (`t=f`) and shared-memory (`t=s`) media are strictly disabled and return an error reply with zero images. Storage is capped at 128 MiB; PNG decoding is bounded to 16 MP and 64 MiB and uses the library allocator; animations advance monotonically through the engine tick. Direct terminal panes show the OSC 7501 program-status pill (idle, working, blocked, done, error) when a program reports status.
+
+A Finder-launched macOS app receives no login `PATH`: terminal launch prefers `fish` from the clean child path, then `$SHELL` or `/bin/sh`. `nu` is never shipped inside `Lapis.app` or Linux desktop tarballs. When `nu` is missing, the terminal card's **Install Nushell 0.118.0 (MIT)** action (or `lapis terminal install-nu`) performs an explicit one-click install with pinned archive SHA-256 verification, extraction, and macOS ad-hoc signing.
