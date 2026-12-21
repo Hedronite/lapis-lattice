@@ -405,6 +405,7 @@ mod desktop_tests {
         let launch = desktop::Launch {
             program: std::path::PathBuf::from("/bin/sh"),
             args: vec!["-c".into(), "true".into()],
+            engine: TerminalEngineKind::Alacritty,
         };
         let command = desktop::prepare_command(&launch, &root.display().to_string()).expect("command");
         let argv: Vec<String> = command.get_argv().iter().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -454,6 +455,44 @@ mod desktop_tests {
             snapshot.lines.first().expect("row").cells.iter().map(|cell| cell.text.as_str()).collect();
         assert!(text.contains("in"), "interrupted read retried: {text:?}");
         assert!(!text.contains("bad"), "non-interrupted error stops reader: {text:?}");
+    }
+    /// # Panics
+    /// Panics only when a test assertion fails.
+    #[test]
+    fn ghostty_caps_worker_kitty_launch_and_tmpdir_helpers() {
+        let ghostty = caps_for_engine(TerminalEngineKind::Ghostty);
+        assert_eq!(ghostty.engine, TerminalEngineKind::Ghostty);
+        assert!(
+            ghostty.features.kitty_graphics && ghostty.features.kitty_keyboard && ghostty.features.osc7501
+        );
+        assert!(ghostty.mouse_sgr_pixels);
+        let alacritty = caps_for_engine(TerminalEngineKind::Alacritty);
+        assert!(!alacritty.features.kitty_graphics && !alacritty.mouse_sgr_pixels);
+        let tmp = std::env::temp_dir();
+        let worker = engine::make_worker(TerminalEngineKind::Alacritty, (80, 24, 10, 20), 100, &tmp)
+            .expect("alacritty worker");
+        assert_eq!(worker.engine_kind(), TerminalEngineKind::Alacritty);
+        let error = engine::make_worker(TerminalEngineKind::Ghostty, (80, 24, 10, 20), 100, &tmp)
+            .err()
+            .expect("ghostty absent in unit build");
+        assert!(error.to_lowercase().contains("ghostty"), "{error}");
+        let launch =
+            desktop::kitty_launch(Some(std::path::PathBuf::from("/bin/kb")), TerminalEngineKind::Ghostty)
+                .expect("kitty launch");
+        assert_eq!(launch.program, std::path::PathBuf::from("/bin/kb"));
+        assert!(launch.args.is_empty() && launch.engine == TerminalEngineKind::Ghostty);
+        assert!(
+            desktop::kitty_launch(None, TerminalEngineKind::Ghostty).expect_err("kb missing").contains("kb")
+        );
+        assert!(
+            desktop::kitty_launch(Some("/bin/kb".into()), TerminalEngineKind::Auto)
+                .expect_err("ghostty absent")
+                .contains("Ghostty")
+        );
+        let data = std::path::Path::new("/tmp/lapis-data");
+        assert_eq!(discover::child_tmpdir(Some(data)), data.join("tmp"));
+        let expected = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+        assert_eq!(discover::child_tmpdir(None), expected);
     }
 }
 

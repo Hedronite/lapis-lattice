@@ -210,6 +210,12 @@ fn child_path(inherited: &[(OsString, OsString)], data_dir: Option<&Path>) -> Os
     std::env::join_paths(dirs).unwrap_or_default()
 }
 
+/// Temporary directory shared by the child TMPDIR and Kitty temp-file medium.
+pub(crate) fn child_tmpdir(data_dir: Option<&Path>) -> PathBuf {
+    let dir = data_dir.map(|dir| dir.join("tmp")).unwrap_or_else(std::env::temp_dir);
+    std::fs::canonicalize(&dir).unwrap_or(dir)
+}
+
 #[cfg(feature = "desktop")]
 pub(crate) use command_env::apply_child_env;
 
@@ -242,8 +248,7 @@ mod command_env {
             .unwrap_or_else(|| OsStr::new(DEFAULT_LANG));
         cmd.env("LANG", lang);
         cmd.env("PATH", child_path(inherited, data_dir));
-        let tmp = data_dir.map(|dir| dir.join("tmp")).unwrap_or_else(std::env::temp_dir);
-        cmd.env("TMPDIR", tmp);
+        cmd.env("TMPDIR", super::child_tmpdir(data_dir));
     }
 }
 
@@ -581,6 +586,7 @@ mod tests {
         let inherited = vec![(OsString::from("LANG"), OsString::from("fr_FR.UTF-8"))];
         apply_child_env(&mut cmd, &inherited, None);
         assert_eq!(cmd.get_env("LANG"), Some(OsStr::new("fr_FR.UTF-8")));
-        assert_eq!(cmd.get_env("TMPDIR"), Some(std::env::temp_dir().as_os_str()));
+        let expected = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+        assert_eq!(cmd.get_env("TMPDIR"), Some(expected.as_os_str()));
     }
 }
