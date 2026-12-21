@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.2 - 2026-12-21
+
+### Desktop terminal UX and Herdr polish
+
+- Fixed terminal drawer resizing by moving drag move/up capture to the root workspace surface, using a window-relative maximum height up to 85% of the viewport, adding a Maximize/Restore toggle with previous-height restore, and unifying the drawer header into one 32px bar (the terminal view keeps its own toolbar only when promoted to a pane).
+- Fixed terminal grid rendering by positioning contiguous same-style text runs at exact `column * cell_width` offsets so blank cells and wide spacers preserve columns for Herdr sidebars, borders, and status bars.
+- Replaced fixed 10x20 cell assumptions with real monospace metrics measured from the window text system at 13.5px, feeding measured cell width/height into grid geometry, PTY resize, cursor bounds, backgrounds, mouse hit-testing, and glyph painting.
+- Added DEC mode `?1016h` tracking as `sgr_pixels` so SGR-Pixels reports are sent only when the child enabled `?1016h`, while `?1006h` continues to use cell coordinates.
+- Fixed Kitty keyboard handling so unmodified printable keys under disambiguate mode send plain UTF-8 (`key_char`), chords and Escape use logical `key` with CSI-u, and macOS Option/Control key characters no longer leak into modified key encoding.
+- Added terminal-first key dispatch and focus routing: a focused terminal receives Ctrl/Alt/Escape/Tab/Enter/arrows/plain keys except explicit workspace shortcuts (`Cmd+J`, `` Ctrl+` ``, `Cmd+P`, `Cmd+K`, `Cmd+Q`), and opening, promoting, clicking the drawer/canvas, or selecting a tab focuses its `TerminalView`.
+
 ## 0.8.1 — 2026-12-21
 
 ### Packaging

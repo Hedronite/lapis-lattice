@@ -33,7 +33,7 @@
           # workspace binary. `tome-eval` is picked up here once that bin exists.
           bins = rustPlatform.buildRustPackage {
             pname = "lapis";
-            version = "0.8.1";
+            version = "0.8.2";
             src = ./.;
             inherit cargoLock;
             buildFeatures = [ "tome" ];
