@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1 — 2026-12-21
+
+### Packaging
+
+- Fixed `scripts/ghostty-vt-runtime.py` so its temporary build directory stays isolated from any enclosing git repository (pinned `GIT_CEILING_DIRECTORIES`, git env stripped, deterministic `-Dlib-version-string=1.1.0`) and publishes the staged runtime with `shutil.copytree(..., symlinks=True)` so versioned symlinks are preserved across filesystems; tagged `v0.8.x` release pack builds no longer trip Ghostty's git tag/version check.
+
 ## 0.8.0 — 2026-12-21
 
 ### Desktop terminal and packaging
