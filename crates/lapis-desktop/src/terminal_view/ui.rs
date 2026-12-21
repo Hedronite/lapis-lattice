@@ -83,16 +83,10 @@ impl TerminalView {
     }
 
     fn promote_button(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> gpui_kit::AnyElement {
-        let (action, label, glyph) = match self.location {
-            TerminalLocation::Drawer => (TerminalEvent::Promote, drawer::PROMOTE_LABEL, IconName::PanelRight),
-            TerminalLocation::Pane => {
-                (TerminalEvent::MoveToDrawer, drawer::MOVE_TO_DRAWER_LABEL, IconName::PanelBottom)
-            }
-        };
         div()
             .id(("terminal-promote", self.key))
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(drawer::MOVE_TO_DRAWER_LABEL)
             .test_support()
             .flex()
             .items_center()
@@ -103,9 +97,9 @@ impl TerminalView {
             .cursor_pointer()
             .text_color(theme.secondary)
             .hover(|s| s.bg(theme.hover_fill()).text_color(theme.bright))
-            .child(icon(glyph).size(px(12.)))
-            .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| this.emit_event(action, cx)))
+            .child(icon(IconName::PanelBottom).size(px(12.)))
+            .child(drawer::MOVE_TO_DRAWER_LABEL)
+            .on_click(cx.listener(|this, _, _, cx| this.emit_event(TerminalEvent::MoveToDrawer, cx)))
             .into_any_element()
     }
 

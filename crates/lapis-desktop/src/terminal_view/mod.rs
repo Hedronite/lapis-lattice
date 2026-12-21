@@ -30,8 +30,6 @@ pub(crate) type ImageCache = BTreeMap<(u32, u64), Arc<RenderImage>>;
 pub(crate) enum TerminalEvent {
     /// Close the terminal and release its session.
     Close,
-    /// Promote the live entity into a workspace pane.
-    Promote,
     /// Move a promoted terminal back into the drawer.
     MoveToDrawer,
     /// Retry spawn after a failure.

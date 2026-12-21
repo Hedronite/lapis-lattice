@@ -267,7 +267,7 @@ fn drawer_empty_body_collapse_and_nav_toggle(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn engine_pills_close_old_session_and_switch_requested_engine(cx: &mut TestAppContext) {
+fn drawer_engine_pill_switches_engine_and_closes_old_session(cx: &mut TestAppContext) {
     /// # Panics
     fn run(cx: &mut TestAppContext) {
         let fixture = Arc::new(TerminalFixture::new());
@@ -292,6 +292,26 @@ fn engine_pills_close_old_session_and_switch_requested_engine(cx: &mut TestAppCo
             handle.read_with(cx, |this, _| this.terminal.engine).unwrap(),
             TerminalEngineKind::Ghostty
         );
+        assert_eq!(view.read_with(cx, |v, _| v.request.engine), TerminalEngineKind::Ghostty);
+        assert_eq!(fixture.close_calls.lock().expect("closes").len(), 1, "engine switch closes session");
+    }
+    run(cx);
+}
+
+#[gpui_kit::test]
+fn promoted_toolbar_engine_pill_cycles_and_closes_session(cx: &mut TestAppContext) {
+    /// # Panics
+    fn run(cx: &mut TestAppContext) {
+        let fixture = Arc::new(TerminalFixture::new());
+        let handle = setup(cx, &fixture);
+        let view = open_drawer(handle, cx).expect("drawer view");
+        let key = view.read_with(cx, |v, _| v.key);
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("terminal-drawer-engine", cx);
+        });
+        cx.run_until_parked();
         visual.update(|window, cx| {
             window.render_frame(cx);
             window.click(("terminal-promote", key), cx);

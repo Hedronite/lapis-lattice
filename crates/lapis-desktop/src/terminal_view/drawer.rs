@@ -175,8 +175,7 @@ mod tests {
     /// # Panics
     #[test]
     fn maximize_toggles_between_window_height_and_restore_height() {
-        let mut drawer = TerminalDrawer::default();
-        drawer.height = 360.;
+        let mut drawer = TerminalDrawer { height: 360., ..TerminalDrawer::default() };
         drawer.toggle_maximized(1000.);
         assert!(drawer.maximized);
         assert_eq!(drawer.height, 850.);

@@ -6,6 +6,7 @@ use crate::g2terminal::TerminalView;
 use crate::g2terminal::drawer::{TerminalDrawer, max_height, resize_drawer_height};
 use crate::g2terminal::{engine_label, muxed, next_engine, osc_pill};
 use crate::services::{TerminalEngineKind, TerminalLaunchPreset, TerminalMuxKind, TerminalSpawnRequest};
+use crate::terminal_shortcut::{GlobalShortcut, global_shortcut};
 use gpui_kit::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, ParentElement, Role, StatefulInteractiveElement, Styled, TestSupportExt, Window, div, px,
@@ -111,29 +112,34 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
-        let toggle =
-            (modifiers.platform && key == "j") || (modifiers.control && matches!(key, "`" | "backtick"));
-        if toggle {
-            self.toggle_terminal_drawer(window, cx);
-            return true;
+        let Some(shortcut) =
+            global_shortcut(event.keystroke.key.as_str(), modifiers.platform, modifiers.control)
+        else {
+            return false;
+        };
+        self.run_global_shortcut(shortcut, window, cx);
+        true
+    }
+
+    fn run_global_shortcut(
+        &mut self,
+        shortcut: GlobalShortcut,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match shortcut {
+            GlobalShortcut::ToggleDrawer => self.toggle_terminal_drawer(window, cx),
+            GlobalShortcut::Palette => self.open_palette(window, cx),
+            GlobalShortcut::Commands => self.open_menu(super::menu::Kind::Commands, window, cx),
+            GlobalShortcut::Quit => self.quit_shortcut(cx),
         }
-        if modifiers.platform && key == "p" {
-            self.open_palette(window, cx);
-            return true;
+    }
+
+    fn quit_shortcut(&mut self, cx: &mut Context<'_, Self>) {
+        if self.may_close(cx) {
+            cx.quit();
         }
-        if modifiers.platform && key == "k" {
-            self.open_menu(super::menu::Kind::Commands, window, cx);
-            return true;
-        }
-        if modifiers.platform && key == "q" {
-            if self.may_close(cx) {
-                cx.quit();
-            }
-            return true;
-        }
-        false
     }
 
     /// Route key events so a focused terminal receives every key except explicit global shortcuts.
@@ -190,7 +196,6 @@ impl Workspace {
     ) {
         match event {
             TerminalEvent::Close => self.close_terminal(view, window, cx),
-            TerminalEvent::Promote => self.promote_terminal(view, window, cx),
             TerminalEvent::MoveToDrawer => self.move_terminal_to_drawer(view, window, cx),
             TerminalEvent::Retry => self.sync_terminal_visibility(window, cx),
         }
@@ -475,83 +480,104 @@ impl Workspace {
             osc_pill(view.snapshot.as_deref(), muxed(&view.request))
         };
         if let Some(label) = osc {
-            controls.push(
-                div()
-                    .id(("terminal-osc-status", key))
-                    .aria_label(format!("Terminal status: {label}"))
-                    .test_support()
-                    .px_1p5()
-                    .rounded(px(4.))
-                    .bg(theme.accent.opacity(0.15))
-                    .text_color(theme.accent)
-                    .child(label)
-                    .into_any_element(),
-            );
+            controls.push(Self::drawer_osc_pill(theme, key, label));
         }
         if let Some(label) = view.read(cx).install_label() {
-            controls.push(
-                div()
-                    .id(("terminal-install-nu", key))
-                    .role(Role::Button)
-                    .aria_label(label.clone())
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .h(px(22.))
-                    .rounded(px(5.))
-                    .cursor_pointer()
-                    .bg(theme.accent.opacity(0.16))
-                    .text_color(theme.accent)
-                    .hover(|s| s.bg(theme.accent.opacity(0.26)))
-                    .child(icon(IconName::ArrowDown).size(px(12.)))
-                    .child(label)
-                    .on_click(cx.listener(|this, _, window, cx| this.install_nu_action(window, cx)))
-                    .into_any_element(),
-            );
+            controls.push(Self::drawer_install_button(theme, key, label, cx));
         }
-        let promote = view.clone();
-        controls.push(
-            div()
-                .id(("terminal-promote", key))
-                .role(Role::Button)
-                .aria_label(crate::g2terminal::drawer::PROMOTE_LABEL)
-                .test_support()
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_1p5()
-                .h(px(22.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .text_color(theme.secondary)
-                .hover(|s| s.bg(theme.hover_fill()).text_color(theme.bright))
-                .child(icon(IconName::PanelRight).size(px(12.)))
-                .child(crate::g2terminal::drawer::PROMOTE_LABEL)
-                .on_click(cx.listener(move |this, _, window, cx| this.promote_terminal(&promote, window, cx)))
-                .into_any_element(),
-        );
-        let close = view;
-        controls.push(
-            div()
-                .id(("terminal-close", key))
-                .role(Role::Button)
-                .aria_label("Close terminal")
-                .test_support()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(22.))
-                .rounded(px(5.))
-                .cursor_pointer()
-                .text_color(theme.secondary)
-                .hover(|s| s.bg(theme.hover_fill()).text_color(theme.danger))
-                .child(icon(IconName::Close).size(px(12.)))
-                .on_click(cx.listener(move |this, _, window, cx| this.close_terminal(&close, window, cx)))
-                .into_any_element(),
-        );
+        controls.push(Self::drawer_promote_button(theme, key, view.clone(), cx));
+        controls.push(Self::drawer_close_button(theme, key, view, cx));
         controls
+    }
+
+    fn drawer_osc_pill(theme: &Theme, key: u64, label: String) -> gpui_kit::AnyElement {
+        div()
+            .id(("terminal-osc-status", key))
+            .aria_label(format!("Terminal status: {label}"))
+            .test_support()
+            .px_1p5()
+            .rounded(px(4.))
+            .bg(theme.accent.opacity(0.15))
+            .text_color(theme.accent)
+            .child(label)
+            .into_any_element()
+    }
+
+    fn drawer_install_button(
+        theme: &Theme,
+        key: u64,
+        label: String,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui_kit::AnyElement {
+        div()
+            .id(("terminal-install-nu", key))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .test_support()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .h(px(22.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .bg(theme.accent.opacity(0.16))
+            .text_color(theme.accent)
+            .hover(|s| s.bg(theme.accent.opacity(0.26)))
+            .child(icon(IconName::ArrowDown).size(px(12.)))
+            .child(label)
+            .on_click(cx.listener(|this, _, window, cx| this.install_nu_action(window, cx)))
+            .into_any_element()
+    }
+
+    fn drawer_promote_button(
+        theme: &Theme,
+        key: u64,
+        view: Entity<TerminalView>,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui_kit::AnyElement {
+        div()
+            .id(("terminal-promote", key))
+            .role(Role::Button)
+            .aria_label(crate::g2terminal::drawer::PROMOTE_LABEL)
+            .test_support()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1p5()
+            .h(px(22.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .text_color(theme.secondary)
+            .hover(|s| s.bg(theme.hover_fill()).text_color(theme.bright))
+            .child(icon(IconName::PanelRight).size(px(12.)))
+            .child(crate::g2terminal::drawer::PROMOTE_LABEL)
+            .on_click(cx.listener(move |this, _, window, cx| this.promote_terminal(&view, window, cx)))
+            .into_any_element()
+    }
+
+    fn drawer_close_button(
+        theme: &Theme,
+        key: u64,
+        view: Entity<TerminalView>,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui_kit::AnyElement {
+        div()
+            .id(("terminal-close", key))
+            .role(Role::Button)
+            .aria_label("Close terminal")
+            .test_support()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(22.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .text_color(theme.secondary)
+            .hover(|s| s.bg(theme.hover_fill()).text_color(theme.danger))
+            .child(icon(IconName::Close).size(px(12.)))
+            .on_click(cx.listener(move |this, _, window, cx| this.close_terminal(&view, window, cx)))
+            .into_any_element()
     }
 
     fn drawer_maximize_button(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> gpui_kit::AnyElement {

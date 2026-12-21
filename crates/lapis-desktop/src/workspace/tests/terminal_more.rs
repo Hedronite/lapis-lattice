@@ -366,6 +366,51 @@ fn terminal_shortcuts_defer_to_workspace_when_drawer_not_focused(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn pane_toolbar_shows_direct_osc_and_nu_install_controls(cx: &mut TestAppContext) {
+    /// # Panics
+    fn run(cx: &mut TestAppContext) {
+        let fixture = Arc::new(TerminalFixture::new());
+        let mut snapshot = default_snapshot();
+        snapshot.osc7501 = Some(Osc7501State { kind: Osc7501Kind::Working, label: Some("build".into()) });
+        fixture.set_snapshot(snapshot);
+        let handle = setup(cx, &fixture);
+        let view = open_drawer(handle, cx).expect("drawer view");
+        let key = view.read_with(cx, |v, _| v.key);
+        handle
+            .update(cx, |_, _, cx| {
+                view.update(cx, |v, cx| {
+                    v.request.mux = TerminalMuxKind::None;
+                    v.request.preset = TerminalLaunchPreset::Nushell;
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(("terminal-promote", key), cx);
+        });
+        cx.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("terminal-toolbar").is_some());
+            assert_eq!(
+                window.find(("terminal-osc-status", key)).label(),
+                Some("Terminal status: working · build")
+            );
+            assert_eq!(
+                window.find(("terminal-install-nu", key)).label(),
+                Some("Install Nushell 0.118.0 (MIT)")
+            );
+            window.click(("terminal-install-nu", key), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(fixture.install_calls.load(Ordering::SeqCst), 1, "pane install button requests nu");
+    }
+    run(cx);
+}
+
+#[gpui_kit::test]
 fn terminal_global_shortcuts_toggle_drawer_directly(cx: &mut TestAppContext) {
     /// # Panics
     fn run(cx: &mut TestAppContext) {
@@ -388,6 +433,38 @@ fn terminal_global_shortcuts_toggle_drawer_directly(cx: &mut TestAppContext) {
         let ctrl_backtick = press("`", gpui_kit::Modifiers { control: true, ..Default::default() });
         handle.update(cx, |this, window, cx| this.dispatch_key(&ctrl_backtick, window, cx)).unwrap();
         assert!(!handle.read_with(cx, |this, _| this.terminal.open).unwrap(), "ctrl-backtick closes");
+    }
+    run(cx);
+}
+
+#[gpui_kit::test]
+fn terminal_global_quit_shortcut_keeps_dirty_workspace_open(cx: &mut TestAppContext) {
+    /// # Panics
+    fn run(cx: &mut TestAppContext) {
+        let fixture = Arc::new(TerminalFixture::new());
+        let handle = setup(cx, &fixture);
+        let view = open_drawer(handle, cx).expect("drawer view");
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        handle.update(cx, |_, window, cx| view.update(cx, |v, cx| v.focus_here(window, cx))).unwrap();
+        visual.update(|window, cx| window.render_frame(cx));
+        handle
+            .update(cx, |this, _, _| {
+                if let Some(tab) = this.tabs.first_mut() {
+                    tab.saving = true;
+                }
+            })
+            .unwrap();
+        let cmd_q = gpui_kit::KeyDownEvent {
+            keystroke: gpui_kit::Keystroke {
+                key: "q".into(),
+                key_char: None,
+                modifiers: gpui_kit::Modifiers { platform: true, ..Default::default() },
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        handle.update(cx, |this, window, cx| this.dispatch_key(&cmd_q, window, cx)).unwrap();
+        assert!(handle.read_with(cx, |this, _| this.status.contains("Unsaved changes retained")).unwrap());
     }
     run(cx);
 }

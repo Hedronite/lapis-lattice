@@ -215,6 +215,27 @@ fn row_text_carries_styles_and_skips_hidden_cells() {
 
 /// # Panics
 #[test]
+fn row_text_breaks_on_hidden_spacer_and_empty_cells() {
+    let bg = TerminalColor::new(1, 2, 3);
+    let mut hidden = cell("h", bg);
+    hidden.layout.hidden = true;
+    let mut spacer = cell("s", bg);
+    spacer.layout.wide_spacer = true;
+    let row = TerminalRow {
+        cells: vec![cell("a", bg), hidden, spacer, cell("b", bg), cell("", bg), cell("c", bg)],
+        wrapped: false,
+    };
+    let built = row_text(&row, 6);
+    let segments: Vec<(u16, &str)> =
+        built.segments.iter().map(|segment| (segment.col, segment.text.as_str())).collect();
+    assert_eq!(segments, [(0, "a"), (3, "b"), (5, "c")]);
+    let empty = row_text(&TerminalRow { cells: vec![], wrapped: false }, 4);
+    assert!(empty.segments.is_empty());
+    assert!(row_text(&row, 0).segments.is_empty());
+}
+
+/// # Panics
+#[test]
 fn row_text_groups_contiguous_matching_styles_only() {
     let bg = TerminalColor::new(1, 2, 3);
     let same = TerminalRow { cells: vec![cell("a", bg), cell("b", bg)], wrapped: false };

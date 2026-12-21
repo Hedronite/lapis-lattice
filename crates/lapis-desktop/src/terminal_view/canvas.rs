@@ -325,45 +325,60 @@ fn same_cell_style(a: &TerminalCell, b: &TerminalCell) -> bool {
     a.font == b.font && a.decor == b.decor && a.foreground == b.foreground && a.background == b.background
 }
 
+fn segment_break(cell: &TerminalCell) -> bool {
+    cell.layout.hidden || cell.layout.wide_spacer || cell.text.is_empty()
+}
+
+fn finish_segment(segments: &mut Vec<RowSegment>, current: &mut Option<RowSegment>) {
+    if let Some(segment) = current.take() {
+        segments.push(segment);
+    }
+}
+
+fn continues_segment(
+    current: Option<&RowSegment>,
+    previous: Option<&TerminalCell>,
+    cell: &TerminalCell,
+) -> bool {
+    if current.is_none() || cell.layout.wide {
+        return false;
+    }
+    previous.is_some_and(|prev| same_cell_style(prev, cell))
+}
+
+fn append_cell(current: &mut Option<RowSegment>, cell: &TerminalCell) {
+    if let Some(segment) = current.as_mut() {
+        let fg = hsla(if cell.decor.inverse { cell.background } else { cell.foreground });
+        segment.colors.push((segment.text.len(), fg));
+        segment.text.push_str(&cell.text);
+        segment.runs.push(cell_run(cell, fg));
+    }
+}
+
 /// Build column-positioned text segments and foreground colours for one terminal row.
 pub(crate) fn row_text(row: &TerminalRow, cols: u16) -> RowText {
     let mut segments = Vec::new();
     let mut current: Option<RowSegment> = None;
     let mut previous: Option<&TerminalCell> = None;
-    for col in 0..cols {
-        let Some(cell) = row.cells.get(usize::from(col)) else { break };
-        if cell.layout.hidden || cell.layout.wide_spacer || cell.text.is_empty() {
-            if let Some(segment) = current.take() {
-                segments.push(segment);
-            }
+    for (index, cell) in row.cells.iter().take(usize::from(cols)).enumerate() {
+        let col = u16::try_from(index).unwrap_or(u16::MAX);
+        if segment_break(cell) {
+            finish_segment(&mut segments, &mut current);
             previous = None;
             continue;
         }
-        let continues = current.is_some()
-            && previous.is_some_and(|prev| same_cell_style(prev, cell) && !cell.layout.wide);
-        if !continues {
-            if let Some(segment) = current.take() {
-                segments.push(segment);
-            }
+        if !continues_segment(current.as_ref(), previous, cell) {
+            finish_segment(&mut segments, &mut current);
             current = Some(RowSegment { col, text: String::new(), runs: Vec::new(), colors: Vec::new() });
         }
-        if let Some(segment) = current.as_mut() {
-            let fg = hsla(if cell.decor.inverse { cell.background } else { cell.foreground });
-            segment.colors.push((segment.text.len(), fg));
-            segment.text.push_str(&cell.text);
-            segment.runs.push(cell_run(cell, fg));
-        }
+        append_cell(&mut current, cell);
         previous = Some(cell);
-        if cell.layout.wide
-            && let Some(segment) = current.take()
-        {
-            segments.push(segment);
+        if cell.layout.wide {
+            finish_segment(&mut segments, &mut current);
             previous = None;
         }
     }
-    if let Some(segment) = current {
-        segments.push(segment);
-    }
+    finish_segment(&mut segments, &mut current);
     RowText { segments }
 }
 
