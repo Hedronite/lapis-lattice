@@ -92,12 +92,15 @@ impl TerminalView {
     /// Construct a view without spawning until [`Self::start`] is called.
     pub(crate) fn new(
         services: Arc<dyn WorkspaceServices>,
-        request: TerminalSpawnRequest,
+        mut request: TerminalSpawnRequest,
         location: TerminalLocation,
         visible: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
+        let (cell_w_px, cell_h_px) = canvas::measure_cell(window);
+        request.cell_width_px = cell_w_px;
+        request.cell_height_px = cell_h_px;
         let geometry = TerminalGeometry::bounded(
             request.cols,
             request.rows,
@@ -140,6 +143,11 @@ impl TerminalView {
     /// Move keyboard focus to this terminal's view.
     pub(crate) fn focus_here(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.focus.focus(window, cx);
+    }
+
+    /// True when this terminal view currently owns keyboard focus.
+    pub(crate) fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     /// Start the blocking spawn on the background executor.
@@ -420,9 +428,8 @@ impl TerminalView {
             cx.stop_propagation();
             return;
         }
-        let key = event.keystroke.key_char.as_deref().unwrap_or(&event.keystroke.key);
         let mut bytes = Vec::new();
-        input::encode_key(key, modifiers, &self.modes(), &mut bytes);
+        input::encode_key(key, event.keystroke.key_char.as_deref(), modifiers, &self.modes(), &mut bytes);
         if !bytes.is_empty() {
             self.send_bytes(&bytes);
         }

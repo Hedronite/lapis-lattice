@@ -99,7 +99,16 @@ fn append_cursor(key: &str, modifiers: Modifiers, modes: &TerminalModes, out: &m
     true
 }
 
-fn append_named(key: &str, modifiers: Modifiers, out: &mut Vec<u8>) -> bool {
+fn append_named(key: &str, modifiers: Modifiers, modes: &TerminalModes, out: &mut Vec<u8>) -> bool {
+    if key == "escape" && modes.kitty_keyboard_flags > 0 {
+        let mods = kitty_modifiers(modifiers);
+        if mods == 1 {
+            out.extend_from_slice(b"\x1b[27u");
+        } else {
+            out.extend_from_slice(format!("\x1b[27;{mods}u").as_bytes());
+        }
+        return true;
+    }
     let Some(bytes) = NAMED_KEYS.iter().find_map(|(name, bytes)| (*name == key).then_some(*bytes)) else {
         return false;
     };
@@ -111,13 +120,46 @@ fn append_named(key: &str, modifiers: Modifiers, out: &mut Vec<u8>) -> bool {
     true
 }
 
-fn append_kitty(key: &str, modifiers: Modifiers, out: &mut Vec<u8>) -> bool {
+fn printable_text<'a>(key: &'a str, key_char: Option<&'a str>) -> &'a str {
+    match key_char {
+        Some(text) if !text.is_empty() && !text.chars().any(char::is_control) => text,
+        _ => key,
+    }
+}
+
+fn key_code_point(key: &str) -> Option<u32> {
     let mut chars = key.chars();
-    let Some(ch) = chars.next() else { return false };
-    if chars.next().is_some() || ch.is_control() {
+    let ch = chars.next()?;
+    (chars.next().is_none() && !ch.is_control()).then_some(u32::from(ch))
+}
+
+fn append_kitty(
+    key: &str,
+    key_char: Option<&str>,
+    modifiers: Modifiers,
+    modes: &TerminalModes,
+    out: &mut Vec<u8>,
+) -> bool {
+    let flags = modes.kitty_keyboard_flags;
+    if flags == 0 {
         return false;
     }
-    let code = u32::from(ch);
+    let chord = modifiers.control || modifiers.alt || modifiers.platform;
+    let text = printable_text(key, key_char);
+    if !chord && flags & 8 == 0 {
+        if text.is_empty() {
+            return false;
+        }
+        if text.chars().any(char::is_control) {
+            return false;
+        }
+        out.extend_from_slice(text.as_bytes());
+        return true;
+    }
+    let source = if chord { key } else { text };
+    let Some(code) = key_code_point(source) else {
+        return false;
+    };
     let mods = kitty_modifiers(modifiers);
     if mods == 1 {
         out.extend_from_slice(format!("\x1b[{code}u").as_bytes());
@@ -127,12 +169,14 @@ fn append_kitty(key: &str, modifiers: Modifiers, out: &mut Vec<u8>) -> bool {
     true
 }
 
-fn append_plain(key: &str, modifiers: Modifiers, out: &mut Vec<u8>) {
+fn append_plain(key: &str, key_char: Option<&str>, modifiers: Modifiers, out: &mut Vec<u8>) {
+    let chord = modifiers.control || modifiers.alt || modifiers.platform;
+    let text = if chord { key } else { printable_text(key, key_char) };
     if modifiers.alt {
         out.push(0x1b);
     }
     if modifiers.control {
-        let mut chars = key.chars();
+        let mut chars = text.chars();
         if let (Some(ch), None) = (chars.next(), chars.next()) {
             let lower = ch.to_ascii_lowercase();
             if lower.is_ascii_alphabetic() {
@@ -141,32 +185,42 @@ fn append_plain(key: &str, modifiers: Modifiers, out: &mut Vec<u8>) {
             }
         }
     }
-    out.extend_from_slice(key.as_bytes());
+    out.extend_from_slice(text.as_bytes());
 }
 
 /// Encode one key event into the terminal output buffer using the current modes.
-pub(crate) fn encode_key(key: &str, modifiers: Modifiers, modes: &TerminalModes, out: &mut Vec<u8>) {
+pub(crate) fn encode_key(
+    key: &str,
+    key_char: Option<&str>,
+    modifiers: Modifiers,
+    modes: &TerminalModes,
+    out: &mut Vec<u8>,
+) {
     if append_cursor(key, modifiers, modes, out) {
         return;
     }
-    if append_named(key, modifiers, out) {
+    if append_named(key, modifiers, modes, out) {
         return;
     }
-    if modes.kitty_keyboard_flags > 0 && append_kitty(key, modifiers, out) {
+    if append_kitty(key, key_char, modifiers, modes, out) {
         return;
     }
-    append_plain(key, modifiers, out);
+    append_plain(key, key_char, modifiers, out);
 }
 
 /// Encode a mouse gesture as SGR 1006 or SGR-Pixels 1016 into `out`; returns false when
 /// local selection/scrollback owns the gesture.
 pub(crate) fn encode_mouse(input: MouseInput, modes: &TerminalModes, out: &mut Vec<u8>) -> bool {
-    if !modes.screen.sgr_mouse || !mouse_active(input.kind, modes) {
+    if !mouse_active(input.kind, modes) {
+        return false;
+    }
+    let pixels = input.pixels && modes.screen.sgr_pixels;
+    if !pixels && !modes.screen.sgr_mouse {
         return false;
     }
     let code = mouse_code(input);
     let suffix = if input.kind == MouseKind::Release { 'm' } else { 'M' };
-    let (x, y) = if input.pixels {
+    let (x, y) = if pixels {
         (u64::from(input.pixel_x) + 1, u64::from(input.pixel_y) + 1)
     } else {
         (u64::from(input.col) + 1, u64::from(input.row) + 1)
@@ -272,13 +326,20 @@ mod tests {
 
     fn key_bytes(key: &str, modifiers: Modifiers, modes: &TerminalModes) -> Vec<u8> {
         let mut out = Vec::new();
-        super::encode_key(key, modifiers, modes, &mut out);
+        super::encode_key(key, None, modifiers, modes, &mut out);
         out
     }
 
     fn keystroke_bytes(keystroke: &Keystroke, modes: &TerminalModes) -> Vec<u8> {
-        let key = keystroke.key_char.as_deref().unwrap_or(&keystroke.key);
-        key_bytes(key, keystroke.modifiers, modes)
+        let mut out = Vec::new();
+        super::encode_key(
+            &keystroke.key,
+            keystroke.key_char.as_deref(),
+            keystroke.modifiers,
+            modes,
+            &mut out,
+        );
+        out
     }
 
     fn mouse_bytes(input: MouseInput, modes: &TerminalModes) -> Option<Vec<u8>> {
@@ -383,19 +444,74 @@ mod tests {
 
     /// # Panics
     #[test]
-    fn keyboard_kitty_uses_csi_u_and_modifier_parameters() {
+    fn keyboard_kitty_uses_plain_text_for_unmodified_printable_keys() {
         let mut kitty = modes();
         kitty.kitty_keyboard_flags = 1;
         let none = mods(false, false, false);
-        assert_eq!(key_bytes("a", none, &kitty), b"\x1b[97u");
+        let shift = mods(false, false, true);
+        assert_eq!(key_bytes("a", none, &kitty), b"a");
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("a"), none), &kitty), b"a");
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("A"), shift), &kitty), b"A");
+        assert_eq!(key_bytes("A", none, &kitty), b"A");
+        assert_eq!(keystroke_bytes(&keystroke("slash", Some("?"), shift), &kitty), b"?");
+        assert_eq!(key_bytes("escape", none, &kitty), b"\x1b[27u");
         assert_eq!(key_bytes("a", mods(true, false, false), &kitty), b"\x1b[97;5u");
+        assert_eq!(key_bytes("a", mods(false, true, false), &kitty), b"\x1b[97;3u");
         assert_eq!(key_bytes("x", mods(false, true, false), &kitty), b"\x1b[120;3u");
-        assert_eq!(key_bytes("z", mods(false, false, true), &kitty), b"\x1b[122;2u");
         assert_eq!(key_bytes("p", platform_mods(), &kitty), b"\x1b[112;9u");
-        assert_eq!(key_bytes("é", mods(false, false, true), &kitty), b"\x1b[233;2u");
-        assert_eq!(key_bytes("up", mods(false, false, true), &kitty), b"\x1b[1;2A");
-        assert_eq!(keystroke_bytes(&keystroke("a", Some("b"), none), &kitty), b"\x1b[98u");
+        assert_eq!(key_bytes("up", shift, &kitty), b"\x1b[1;2A");
+        assert_eq!(
+            keystroke_bytes(&keystroke("a", Some("\x01"), mods(true, false, false)), &kitty),
+            b"\x1b[97;5u"
+        );
+        assert_eq!(
+            keystroke_bytes(&keystroke("a", Some("å"), mods(false, true, false)), &kitty),
+            b"\x1b[97;3u"
+        );
         assert_eq!(keystroke_bytes(&keystroke("ctrl", None, mods(true, false, false)), &kitty), b"ctrl");
+    }
+
+    /// # Panics
+    #[test]
+    fn keyboard_plain_chords_use_logical_key_and_printable_fallback() {
+        let plain = modes();
+        let none = mods(false, false, false);
+        let control = mods(true, false, false);
+        let alt = mods(false, true, false);
+        assert_eq!(keystroke_bytes(&keystroke("a", Some(""), none), &plain), b"a");
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("\x01"), none), &plain), b"a");
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("A"), none), &plain), b"A");
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("å"), control), &plain), vec![1]);
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("å"), alt), &plain), b"\x1ba");
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("å"), platform_mods()), &plain), b"a");
+        let mut kitty = modes();
+        kitty.kitty_keyboard_flags = 1;
+        assert_eq!(keystroke_bytes(&keystroke("a", Some(""), none), &kitty), b"a");
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("\x01"), none), &kitty), b"a");
+        assert_eq!(
+            keystroke_bytes(&keystroke("\x01", None, control), &kitty),
+            vec![1],
+            "control characters are not CSI-u code points"
+        );
+        let mut out = Vec::new();
+        assert!(!super::append_kitty("", None, none, &kitty, &mut out));
+        assert!(out.is_empty());
+    }
+
+    /// # Panics
+    #[test]
+    fn keyboard_kitty_report_all_and_standard_control_modes() {
+        let mut kitty = modes();
+        kitty.kitty_keyboard_flags = 9;
+        let none = mods(false, false, false);
+        assert_eq!(key_bytes("a", none, &kitty), b"\x1b[97u");
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("b"), none), &kitty), b"\x1b[98u");
+        assert_eq!(key_bytes("z", mods(false, false, true), &kitty), b"\x1b[122;2u");
+        assert_eq!(key_bytes("escape", none, &kitty), b"\x1b[27u");
+        let plain = modes();
+        assert_eq!(key_bytes("a", mods(true, false, false), &plain), vec![1]);
+        assert_eq!(keystroke_bytes(&keystroke("a", Some("\x01"), mods(true, false, false)), &plain), vec![1]);
+        assert_eq!(key_bytes("escape", none, &plain), vec![0x1b]);
     }
 
     /// # Panics
@@ -403,7 +519,7 @@ mod tests {
     fn mouse_sgr_coordinates_and_buttons() {
         let mut on = modes();
         on.mouse = TerminalMouseModes { mouse_report_click: true, mouse_drag: true, mouse_motion: true };
-        on.screen = TerminalScreenModes { sgr_mouse: true, alternate_screen: false };
+        on.screen = TerminalScreenModes { sgr_mouse: true, sgr_pixels: false, alternate_screen: false };
         let input = MouseInput {
             kind: MouseKind::Press,
             button: MouseButton::Left,
@@ -415,7 +531,15 @@ mod tests {
         };
         assert_eq!(mouse_bytes(input, &on), Some(b"\x1b[<0;5;3M".to_vec()));
         let pixels = MouseInput { pixels: true, ..input };
-        assert_eq!(mouse_bytes(pixels, &on), Some(b"\x1b[<0;41;21M".to_vec()));
+        assert_eq!(mouse_bytes(pixels, &on), Some(b"\x1b[<0;5;3M".to_vec()), "1016 requires mode");
+        let mut pixel_mode = on;
+        pixel_mode.screen.sgr_pixels = true;
+        assert_eq!(mouse_bytes(pixels, &pixel_mode), Some(b"\x1b[<0;41;21M".to_vec()));
+        assert_eq!(mouse_bytes(input, &pixel_mode), Some(b"\x1b[<0;5;3M".to_vec()));
+        let mut pixel_only = pixel_mode;
+        pixel_only.screen.sgr_mouse = false;
+        assert_eq!(mouse_bytes(pixels, &pixel_only), Some(b"\x1b[<0;41;21M".to_vec()));
+        assert_eq!(mouse_bytes(input, &pixel_only), None);
         for (button, expected) in [
             (MouseButton::Left, b"\x1b[<0;5;3M".to_vec()),
             (MouseButton::Middle, b"\x1b[<1;5;3M".to_vec()),
@@ -452,7 +576,7 @@ mod tests {
         };
         let mut on = modes();
         on.mouse = TerminalMouseModes { mouse_report_click: true, mouse_drag: true, mouse_motion: true };
-        on.screen = TerminalScreenModes { sgr_mouse: true, alternate_screen: false };
+        on.screen = TerminalScreenModes { sgr_mouse: true, sgr_pixels: false, alternate_screen: false };
         assert_eq!(
             mouse_bytes(MouseInput { kind: MouseKind::Motion, ..input }, &on),
             Some(b"\x1b[<35;5;3M".to_vec())
@@ -485,7 +609,7 @@ mod tests {
     fn mouse_wheel_and_release_mode_edges() {
         let mut on = modes();
         on.mouse = TerminalMouseModes { mouse_report_click: true, mouse_drag: true, mouse_motion: true };
-        on.screen = TerminalScreenModes { sgr_mouse: true, alternate_screen: false };
+        on.screen = TerminalScreenModes { sgr_mouse: true, sgr_pixels: false, alternate_screen: false };
         let input = MouseInput {
             kind: MouseKind::WheelUp,
             button: MouseButton::None,

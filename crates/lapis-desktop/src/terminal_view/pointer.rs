@@ -18,7 +18,7 @@ fn mouse_button(button: MouseButton) -> TerminalMouseButton {
 
 impl TerminalView {
     fn mouse_input(&self, kind: MouseKind, button: TerminalMouseButton, cell: (u16, u16)) -> MouseInput {
-        let pixels = self.caps.as_ref().is_some_and(|caps| caps.mouse_sgr_pixels);
+        let pixels = self.modes().screen.sgr_pixels;
         MouseInput {
             kind,
             button,
@@ -109,11 +109,12 @@ impl TerminalView {
         cx: &mut Context<'_, Self>,
     ) {
         self.canvas_origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+        let (cell_w_px, cell_h_px) = canvas::measure_cell(window);
         let next = canvas::fit_geometry(
             f32::from(bounds.size.width),
             f32::from(bounds.size.height),
-            self.request.cell_width_px,
-            self.request.cell_height_px,
+            cell_w_px,
+            cell_h_px,
         );
         if next == self.geometry {
             return;
@@ -121,6 +122,8 @@ impl TerminalView {
         self.geometry = next;
         self.request.cols = next.cols;
         self.request.rows = next.rows;
+        self.request.cell_width_px = next.cell_w_px;
+        self.request.cell_height_px = next.cell_h_px;
         if let Some(id) = self.id {
             let service = Arc::clone(&self.services);
             let task = cx.background_executor().spawn(async move {

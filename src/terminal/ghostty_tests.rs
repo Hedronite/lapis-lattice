@@ -666,7 +666,7 @@ fn setup_snapshot_fake() {
         state.cursor_x = 1;
         state.cursor_y = 1;
         state.kitty_flags = 0x2a;
-        state.enabled_modes = vec![1, 2004, 1002, 1006];
+        state.enabled_modes = vec![1, 2004, 1002, 1006, 1016];
         state.scrollback_rows = 77;
     });
 }
@@ -707,10 +707,11 @@ fn snapshot_reads_rows_styles_colors_cursor_modes_and_palette() {
     assert!(!snapshot.modes.input.focus_events);
     assert!(!snapshot.modes.mouse.mouse_report_click && snapshot.modes.mouse.mouse_drag);
     assert!(!snapshot.modes.mouse.mouse_motion && snapshot.modes.screen.sgr_mouse);
+    assert!(snapshot.modes.screen.sgr_pixels);
     assert!(!snapshot.modes.screen.alternate_screen);
     assert_eq!(snapshot.scrollback_lines, 77);
     with_fake(|state| {
-        assert_eq!(state.requested_modes, vec![1, 2004, 1004, 1000, 1002, 1003, 1006, 1049]);
+        assert_eq!(state.requested_modes, vec![1, 2004, 1004, 1000, 1002, 1003, 1006, 1016, 1049]);
         assert_eq!(state.cells_selected, vec![0, 1, 0, 1]);
     });
 }

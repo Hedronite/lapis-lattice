@@ -245,6 +245,7 @@ fn modes_from(mode: TermMode) -> TerminalModes {
         },
         screen: TerminalScreenModes {
             sgr_mouse: mode.contains(TermMode::SGR_MOUSE),
+            sgr_pixels: false,
             alternate_screen: mode.contains(TermMode::ALT_SCREEN),
         },
         kitty_keyboard_flags: u8::try_from(kitty_bits).unwrap_or(0),

@@ -3,8 +3,8 @@ use super::*;
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::{h_resizable, resizable_panel};
 use gpui_kit::{
-    FontWeight, InteractiveElement, IntoElement, ParentElement, Render, Role, StatefulInteractiveElement,
-    Styled, div, px,
+    FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Role,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_omarchy::{ActiveTheme, IconName, icon};
 
@@ -569,10 +569,14 @@ impl Render for Workspace {
                 this.toggle_terminal_drawer(w, cx);
                 cx.stop_propagation();
             }))
-            .capture_key_down(cx.listener(|this, e, w, cx| this.key(e, w, cx)))
+            .capture_key_down(cx.listener(|this, e, w, cx| this.dispatch_key(e, w, cx)))
+            .on_mouse_move(cx.listener(|this, event, window, cx| {
+                this.root_mouse_move(event, window, cx);
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.root_mouse_up(cx)))
             .capture_action(cx.listener(|this, _: &gpui_kit::base::input::Paste, w, cx| this.paste(w, cx)))
             .child(workspace_body)
-            .child(self.render_terminal_drawer(cx))
+            .child(self.render_terminal_drawer(window, cx))
             .child(self.render_status(cx));
         if let Some(notice) = &self.session_notice {
             surface = surface.child(div().p_2().text_sm().text_color(theme.danger).child(notice.clone()));

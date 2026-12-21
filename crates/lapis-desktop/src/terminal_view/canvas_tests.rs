@@ -193,18 +193,68 @@ fn row_text_carries_styles_and_skips_hidden_cells() {
     let row =
         TerminalRow { cells: vec![bold, italic, decorated, hidden.clone(), spacer, empty], wrapped: false };
     let built = row_text(&row, 8);
-    assert_eq!(built.text, "abc");
-    assert_eq!(built.runs.len(), 3);
-    let first = built.runs.first().expect("first run");
-    let second = built.runs.get(1).expect("second run");
-    let third = built.runs.get(2).expect("third run");
-    assert_eq!(first.font.weight, FontWeight::BOLD);
-    assert_eq!(second.font.style, FontStyle::Italic);
-    assert_eq!(built.colors.get(1).map(|(_, color)| *color), Some(hsla(bg)));
-    assert_eq!(second.color, hsla(bg));
-    assert_eq!(first.color, hsla(TerminalColor::new(230, 230, 230)));
-    assert!(third.underline.is_some() && third.strikethrough.is_some());
-    assert!(first.underline.is_none() && first.strikethrough.is_none());
-    assert_eq!(row_text(&row, 1).text, "a");
-    assert!(row_text(&TerminalRow { cells: vec![hidden], wrapped: false }, 4).text.is_empty());
+    assert_eq!(built.segments.len(), 3);
+    let first = built.segments.first().expect("first segment");
+    let second = built.segments.get(1).expect("second segment");
+    let third = built.segments.get(2).expect("third segment");
+    assert_eq!((first.col, first.text.as_str()), (0, "a"));
+    assert_eq!((second.col, second.text.as_str()), (1, "b"));
+    assert_eq!((third.col, third.text.as_str()), (2, "c"));
+    assert_eq!(first.runs.len(), 1);
+    assert_eq!(first.runs.first().expect("first run").font.weight, FontWeight::BOLD);
+    assert_eq!(second.runs.first().expect("second run").font.style, FontStyle::Italic);
+    assert_eq!(second.colors.first().map(|(_, color)| *color), Some(hsla(bg)));
+    assert_eq!(third.runs.first().expect("third run").color, hsla(TerminalColor::new(230, 230, 230)));
+    assert_eq!(first.runs.first().expect("first run").color, hsla(TerminalColor::new(230, 230, 230)));
+    assert!(third.runs.first().is_some_and(|run| run.underline.is_some() && run.strikethrough.is_some()));
+    assert!(first.runs.first().is_some_and(|run| run.underline.is_none() && run.strikethrough.is_none()));
+    let narrow = row_text(&row, 1);
+    assert_eq!(narrow.segments.first().map(|segment| segment.text.as_str()), Some("a"));
+    assert!(row_text(&TerminalRow { cells: vec![hidden], wrapped: false }, 4).segments.is_empty());
+}
+
+/// # Panics
+#[test]
+fn row_text_groups_contiguous_matching_styles_only() {
+    let bg = TerminalColor::new(1, 2, 3);
+    let same = TerminalRow { cells: vec![cell("a", bg), cell("b", bg)], wrapped: false };
+    let built = row_text(&same, 2);
+    assert_eq!(built.segments.len(), 1);
+    assert_eq!(built.segments.first().map(|s| (s.col, s.text.as_str())), Some((0, "ab")));
+    let mut bold = cell("b", bg);
+    bold.font.bold = true;
+    let mut italic = cell("b", bg);
+    italic.decor.underline = true;
+    let mut recolor = cell("b", bg);
+    recolor.foreground = TerminalColor::new(9, 9, 9);
+    for variant in [bold, italic, recolor, cell("b", TerminalColor::new(4, 5, 6))] {
+        let row = TerminalRow { cells: vec![cell("a", bg), variant], wrapped: false };
+        let built = row_text(&row, 2);
+        assert_eq!(built.segments.len(), 2);
+        assert_eq!(
+            built.segments.iter().map(|s| (s.col, s.text.as_str())).collect::<Vec<_>>(),
+            [(0, "a"), (1, "b")]
+        );
+    }
+}
+
+/// # Panics
+#[test]
+fn row_text_preserves_empty_columns_for_exact_grid_placement() {
+    let bg = TerminalColor::new(1, 2, 3);
+    let mut cells = vec![cell("a", bg)];
+    cells.extend((0..9).map(|_| cell("", bg)));
+    cells.push(cell("│", bg));
+    let row = TerminalRow { cells, wrapped: false };
+    let built = row_text(&row, 12);
+    assert_eq!(built.segments.len(), 2);
+    assert_eq!(built.segments.first().map(|s| (s.col, s.text.as_str())), Some((0, "a")));
+    assert_eq!(built.segments.get(1).map(|s| (s.col, s.text.as_str())), Some((10, "│")));
+    let mut wide = cell("界", bg);
+    wide.layout.wide = true;
+    let row = TerminalRow { cells: vec![cell("a", bg), wide, cell("", bg), cell("b", bg)], wrapped: false };
+    let built = row_text(&row, 4);
+    let cols: Vec<(u16, &str)> =
+        built.segments.iter().map(|segment| (segment.col, segment.text.as_str())).collect();
+    assert_eq!(cols, [(0, "a"), (1, "界"), (3, "b")]);
 }

@@ -132,6 +132,7 @@ impl TerminalView {
         let mut row =
             div()
                 .id("terminal-toolbar")
+                .test_support()
                 .flex()
                 .flex_none()
                 .items_center()
@@ -251,7 +252,7 @@ impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = cx.omarchy().clone();
         let label = format!("Terminal {} ({})", self.key, engine_label(self.active_engine()));
-        div()
+        let mut view = div()
             .id(SharedString::from(format!("terminal-view-{}", self.key)))
             .role(Role::Group)
             .aria_label(label)
@@ -278,9 +279,10 @@ impl Render for TerminalView {
             )
             .on_mouse_move(cx.listener(|this, event, _, cx| this.mouse_move(event, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, event, _, cx| this.mouse_up(event, cx)))
-            .on_scroll_wheel(cx.listener(|this, event, _, cx| this.mouse_wheel(event, cx)))
-            .child(self.render_controls(&theme, cx))
-            .child(self.render_error(&theme, cx))
-            .child(self.render_canvas(&theme, cx))
+            .on_scroll_wheel(cx.listener(|this, event, _, cx| this.mouse_wheel(event, cx)));
+        if self.location == TerminalLocation::Pane {
+            view = view.child(self.render_controls(&theme, cx));
+        }
+        view.child(self.render_error(&theme, cx)).child(self.render_canvas(&theme, cx))
     }
 }

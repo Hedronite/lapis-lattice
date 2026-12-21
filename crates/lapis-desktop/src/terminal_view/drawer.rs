@@ -5,10 +5,8 @@ use gpui_kit::{Entity, Subscription};
 
 /// Shortest expanded drawer height in pixels.
 pub(crate) const DRAWER_MIN_HEIGHT: f32 = 120.0;
-/// Tallest expanded drawer height in pixels.
-pub(crate) const DRAWER_MAX_HEIGHT: f32 = 480.0;
 /// Initial expanded drawer height in pixels.
-pub(crate) const DRAWER_DEFAULT_HEIGHT: f32 = 220.0;
+pub(crate) const DRAWER_DEFAULT_HEIGHT: f32 = 320.0;
 /// Label for the drawer's new-tab button.
 pub(crate) const NEW_TERMINAL_LABEL: &str = "New Terminal";
 /// Label for promoting a live terminal into a workspace pane.
@@ -16,10 +14,21 @@ pub(crate) const PROMOTE_LABEL: &str = "Promote to Pane";
 /// Label for moving a promoted terminal back into the drawer.
 pub(crate) const MOVE_TO_DRAWER_LABEL: &str = "Move to Drawer";
 
+/// Compute the drawer's window-relative maximum height.
+pub(crate) fn max_height(window_height: f32) -> f32 {
+    let desired = (window_height * 0.85).max(480.0);
+    desired.min(window_height - 80.0).max(DRAWER_MIN_HEIGHT)
+}
+
 /// Compute the drawer height after dragging its top edge.
-pub(crate) fn resize_drawer_height(start_height: f32, start_y: f32, current_y: f32) -> f32 {
+pub(crate) fn resize_drawer_height(
+    start_height: f32,
+    start_y: f32,
+    current_y: f32,
+    window_height: f32,
+) -> f32 {
     let height = start_height + (start_y - current_y);
-    height.clamp(DRAWER_MIN_HEIGHT, DRAWER_MAX_HEIGHT)
+    height.clamp(DRAWER_MIN_HEIGHT, max_height(window_height))
 }
 
 /// Drawer tabs, active selection, promotion slot and visibility state.
@@ -40,6 +49,10 @@ pub(crate) struct TerminalDrawer {
     pub(crate) subscriptions: Vec<Subscription>,
     /// Drag origin and starting height while resizing.
     pub(crate) drag: Option<(f32, f32)>,
+    /// Whether the drawer is maximized to its window-relative height.
+    pub(crate) maximized: bool,
+    /// Height restored when leaving the maximized state.
+    pub(crate) restore_height: f32,
     /// Engine requested for the next spawned terminal.
     pub(crate) engine: TerminalEngineKind,
 }
@@ -55,12 +68,26 @@ impl Default for TerminalDrawer {
             promoted_pane: None,
             subscriptions: Vec::new(),
             drag: None,
+            maximized: false,
+            restore_height: DRAWER_DEFAULT_HEIGHT,
             engine: TerminalEngineKind::Auto,
         }
     }
 }
 
 impl TerminalDrawer {
+    /// Toggle between the window-relative maximum height and the previous height.
+    pub(crate) fn toggle_maximized(&mut self, window_height: f32) {
+        if self.maximized {
+            self.height = self.restore_height.clamp(DRAWER_MIN_HEIGHT, max_height(window_height));
+            self.maximized = false;
+        } else {
+            self.restore_height = self.height;
+            self.height = max_height(window_height);
+            self.maximized = true;
+        }
+    }
+
     /// True when the view is currently visible either in the drawer or a pane.
     pub(crate) fn is_visible(&self, view: &Entity<TerminalView>) -> bool {
         self.promoted.as_ref() == Some(view) || (self.open && self.tabs.get(self.active) == Some(view))
@@ -132,13 +159,34 @@ mod tests {
     /// # Panics
     #[test]
     fn drawer_resize_clamps_and_tracks_drag_direction() {
-        assert_eq!(resize_drawer_height(220., 500., 480.), 240.);
-        assert_eq!(resize_drawer_height(220., 500., 520.), 200.);
-        assert_eq!(resize_drawer_height(120., 500., 900.), DRAWER_MIN_HEIGHT);
-        assert_eq!(resize_drawer_height(480., 500., 0.), DRAWER_MAX_HEIGHT);
-        assert_eq!(DRAWER_DEFAULT_HEIGHT, 220.);
+        assert_eq!(resize_drawer_height(320., 500., 480., 1000.), 340.);
+        assert_eq!(resize_drawer_height(320., 500., 520., 1000.), 300.);
+        assert_eq!(resize_drawer_height(120., 500., 900., 1000.), DRAWER_MIN_HEIGHT);
+        assert_eq!(resize_drawer_height(480., 500., 0., 1000.), 850.);
+        assert_eq!(max_height(1000.), 850.);
+        assert_eq!(max_height(500.), 420.);
+        assert_eq!(max_height(400.), 320.);
+        assert_eq!(DRAWER_DEFAULT_HEIGHT, 320.);
         assert_eq!(NEW_TERMINAL_LABEL, "New Terminal");
         assert_eq!(PROMOTE_LABEL, "Promote to Pane");
         assert_eq!(MOVE_TO_DRAWER_LABEL, "Move to Drawer");
+    }
+
+    /// # Panics
+    #[test]
+    fn maximize_toggles_between_window_height_and_restore_height() {
+        let mut drawer = TerminalDrawer::default();
+        drawer.height = 360.;
+        drawer.toggle_maximized(1000.);
+        assert!(drawer.maximized);
+        assert_eq!(drawer.height, 850.);
+        drawer.toggle_maximized(1000.);
+        assert!(!drawer.maximized);
+        assert_eq!(drawer.height, 360.);
+        drawer.height = 700.;
+        drawer.toggle_maximized(800.);
+        assert_eq!(drawer.height, 680.);
+        drawer.toggle_maximized(800.);
+        assert_eq!(drawer.height, 680.);
     }
 }

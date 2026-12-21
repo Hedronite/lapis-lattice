@@ -6,8 +6,8 @@ mod terminal_more;
 mod terminal_palette;
 use super::*;
 use crate::g2terminal::drawer::{
-    DRAWER_DEFAULT_HEIGHT, DRAWER_MAX_HEIGHT, DRAWER_MIN_HEIGHT, MOVE_TO_DRAWER_LABEL, NEW_TERMINAL_LABEL,
-    PROMOTE_LABEL,
+    DRAWER_DEFAULT_HEIGHT, DRAWER_MIN_HEIGHT, MOVE_TO_DRAWER_LABEL, NEW_TERMINAL_LABEL, PROMOTE_LABEL,
+    max_height,
 };
 use crate::g2terminal::{
     InstallState, TerminalLocation, TerminalView, engine_label, mux_label, next_engine, osc_pill,
@@ -157,16 +157,79 @@ fn drawer_drag_resizes_and_clamps_height(cx: &mut TestAppContext) {
             .update(cx, |this, _window, _cx| {
                 assert_eq!(this.terminal.height, DRAWER_DEFAULT_HEIGHT);
                 this.drawer_drag_start(100.);
-                this.drawer_drag_move(50.);
+                this.drawer_drag_move(50., 1000.);
                 assert_eq!(this.terminal.height, DRAWER_DEFAULT_HEIGHT + 50.);
-                this.drawer_drag_move(900.);
+                this.drawer_drag_move(900., 1000.);
                 assert_eq!(this.terminal.height, DRAWER_MIN_HEIGHT);
-                this.drawer_drag_move(-900.);
-                assert_eq!(this.terminal.height, DRAWER_MAX_HEIGHT);
+                this.drawer_drag_move(-900., 1000.);
+                assert_eq!(this.terminal.height, max_height(1000.));
                 this.drawer_drag_end();
                 assert!(this.terminal.drag.is_none());
             })
             .unwrap();
+    }
+    run(cx);
+}
+
+#[gpui_kit::test]
+fn drawer_drag_tracks_pointer_across_root_surface(cx: &mut TestAppContext) {
+    /// # Panics
+    fn run(cx: &mut TestAppContext) {
+        let fixture = Arc::new(TerminalFixture::new());
+        let handle = setup(cx, &fixture);
+        let _view = open_drawer(handle, cx).expect("drawer view");
+        handle.update(cx, |this, _window, _cx| this.drawer_drag_start(500.)).unwrap();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, cx| window.render_frame(cx));
+        visual.simulate_mouse_move(point(px(100.), px(400.)), None, gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            handle.read_with(cx, |this, _| this.terminal.height).unwrap(),
+            DRAWER_DEFAULT_HEIGHT + 100.
+        );
+        visual.simulate_mouse_up(
+            point(px(100.), px(400.)),
+            MouseButton::Left,
+            gpui_kit::Modifiers::default(),
+        );
+        cx.run_until_parked();
+        assert!(handle.read_with(cx, |this, _| this.terminal.drag.is_none()).unwrap());
+    }
+    run(cx);
+}
+
+#[gpui_kit::test]
+fn drawer_maximize_restores_height_and_collapses_duplicate_toolbar(cx: &mut TestAppContext) {
+    /// # Panics
+    fn run(cx: &mut TestAppContext) {
+        let fixture = Arc::new(TerminalFixture::new());
+        let handle = setup(cx, &fixture);
+        let view = open_drawer(handle, cx).expect("drawer view");
+        let key = view.read_with(cx, |v, _| v.key);
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        let mut expected_max = 0.;
+        visual.update(|window, cx| {
+            expected_max = max_height(f32::from(window.viewport_size().height));
+            window.render_frame(cx);
+            assert!(window.try_find("terminal-toolbar").is_none(), "drawer hides view toolbar");
+            assert!(window.try_find(("terminal-engine-pill", key)).is_none());
+            window.click("terminal-drawer-maximize", cx);
+        });
+        cx.run_until_parked();
+        let (maximized, height) =
+            handle.read_with(cx, |this, _| (this.terminal.maximized, this.terminal.height)).unwrap();
+        assert!(maximized);
+        assert_eq!(height, expected_max);
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("terminal-drawer-maximize").label(), Some("Restore terminal drawer"));
+            window.click("terminal-drawer-maximize", cx);
+        });
+        cx.run_until_parked();
+        let (maximized, height) =
+            handle.read_with(cx, |this, _| (this.terminal.maximized, this.terminal.height)).unwrap();
+        assert!(!maximized);
+        assert_eq!(height, DRAWER_DEFAULT_HEIGHT);
     }
     run(cx);
 }
@@ -221,10 +284,7 @@ fn engine_pills_close_old_session_and_switch_requested_engine(cx: &mut TestAppCo
         visual.update(|window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("terminal-drawer-engine").label(), Some("Drawer engine: Auto"));
-            assert_eq!(
-                window.find(("terminal-engine-pill", key)).label(),
-                Some("Terminal engine: Alacritty")
-            );
+            assert!(window.try_find(("terminal-engine-pill", key)).is_none(), "drawer hides view toolbar");
             window.click("terminal-drawer-engine", cx);
         });
         cx.run_until_parked();
@@ -234,6 +294,16 @@ fn engine_pills_close_old_session_and_switch_requested_engine(cx: &mut TestAppCo
         );
         visual.update(|window, cx| {
             window.render_frame(cx);
+            window.click(("terminal-promote", key), cx);
+        });
+        cx.run_until_parked();
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find(("terminal-engine-pill", key)).is_some(),
+                "promoted view shows own toolbar"
+            );
+            assert!(window.try_find("terminal-toolbar").is_some());
             window.click(("terminal-engine-pill", key), cx);
         });
         cx.run_until_parked();
