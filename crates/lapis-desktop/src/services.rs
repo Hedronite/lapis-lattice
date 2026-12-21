@@ -612,6 +612,8 @@ pub struct TerminalMouseModes {
 pub struct TerminalScreenModes {
     /// DECSET 1006 SGR mouse reports.
     pub sgr_mouse: bool,
+    /// DECSET 1016 SGR-Pixels mouse reports.
+    pub sgr_pixels: bool,
     /// Alternate screen buffer active.
     pub alternate_screen: bool,
 }

@@ -23,6 +23,19 @@ pub(crate) static PAINT_BACKGROUND_CALLS: AtomicUsize = AtomicUsize::new(0);
 #[cfg(test)]
 pub(crate) static PAINT_ROW_CALLS: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PAINTED_GLYPHS: std::cell::RefCell<Vec<(f32, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_painted_glyphs() -> Vec<(f32, f32)> {
+    PAINTED_GLYPHS.with(|positions| std::mem::take(&mut *positions.borrow_mut()))
+}
+
+/// Terminal text font size in logical pixels.
+pub(crate) const TERMINAL_FONT_SIZE: f32 = 13.5;
+
 /// Viewport grid size and pixel geometry in terminal cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TerminalGeometry {
@@ -79,14 +92,22 @@ pub(crate) struct TerminalPaint<'a> {
     pub images: &'a BTreeMap<(u32, u64), Arc<RenderImage>>,
 }
 
-/// Text runs and glyph colours for one row.
-pub(crate) struct RowText {
+/// One contiguous same-style column run in a terminal row.
+pub(crate) struct RowSegment {
+    /// First grid column of the run.
+    pub col: u16,
     /// Shaped text.
     pub text: String,
     /// Per-cell text runs.
     pub runs: Vec<TextRun>,
     /// Byte offsets and foreground colours.
     pub colors: Vec<(usize, Hsla)>,
+}
+
+/// Text segments and glyph colours for one row.
+pub(crate) struct RowText {
+    /// Column-positioned segments.
+    pub segments: Vec<RowSegment>,
 }
 
 impl TerminalSelection {
@@ -135,6 +156,24 @@ pub(crate) fn fit_geometry(width: f32, height: f32, cell_w_px: u16, cell_h_px: u
         cell_w_px: cw,
         cell_h_px: ch,
     }
+}
+
+/// Measure the real monospace glyph advance and cell height at [`TERMINAL_FONT_SIZE`].
+pub(crate) fn measure_cell(window: &Window) -> (u16, u16) {
+    let run = TextRun {
+        len: 1,
+        font: font(crate::theme::MONO),
+        color: rgb(0).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let layout =
+        window.text_system().layout_line("M", px(TERMINAL_FONT_SIZE), std::slice::from_ref(&run), None);
+    let width = u16::try_from(u32::from(layout.width.ceil().max(px(1.)))).unwrap_or(u16::MAX);
+    let height_px = px(f32::from(layout.ascent) + f32::from(layout.descent)).ceil().max(px(1.));
+    let height = u16::try_from(u32::from(height_px)).unwrap_or(u16::MAX).saturating_add(2);
+    (width, height)
 }
 
 /// Convert a terminal RGB color to GPUI Hsla.
@@ -282,21 +321,65 @@ fn cell_run(cell: &TerminalCell, fg: Hsla) -> TextRun {
     }
 }
 
-/// Build shaped text runs and foreground colours for one terminal row.
+fn same_cell_style(a: &TerminalCell, b: &TerminalCell) -> bool {
+    a.font == b.font && a.decor == b.decor && a.foreground == b.foreground && a.background == b.background
+}
+
+fn segment_break(cell: &TerminalCell) -> bool {
+    cell.layout.hidden || cell.layout.wide_spacer || cell.text.is_empty()
+}
+
+fn finish_segment(segments: &mut Vec<RowSegment>, current: &mut Option<RowSegment>) {
+    if let Some(segment) = current.take() {
+        segments.push(segment);
+    }
+}
+
+fn continues_segment(
+    current: Option<&RowSegment>,
+    previous: Option<&TerminalCell>,
+    cell: &TerminalCell,
+) -> bool {
+    if current.is_none() || cell.layout.wide {
+        return false;
+    }
+    previous.is_some_and(|prev| same_cell_style(prev, cell))
+}
+
+fn append_cell(current: &mut Option<RowSegment>, cell: &TerminalCell) {
+    if let Some(segment) = current.as_mut() {
+        let fg = hsla(if cell.decor.inverse { cell.background } else { cell.foreground });
+        segment.colors.push((segment.text.len(), fg));
+        segment.text.push_str(&cell.text);
+        segment.runs.push(cell_run(cell, fg));
+    }
+}
+
+/// Build column-positioned text segments and foreground colours for one terminal row.
 pub(crate) fn row_text(row: &TerminalRow, cols: u16) -> RowText {
-    let mut text = String::new();
-    let mut runs = Vec::new();
-    let mut colors = Vec::new();
-    for cell in row.cells.iter().take(usize::from(cols)) {
-        if cell.layout.hidden || cell.layout.wide_spacer || cell.text.is_empty() {
+    let mut segments = Vec::new();
+    let mut current: Option<RowSegment> = None;
+    let mut previous: Option<&TerminalCell> = None;
+    for (index, cell) in row.cells.iter().take(usize::from(cols)).enumerate() {
+        let col = u16::try_from(index).unwrap_or(u16::MAX);
+        if segment_break(cell) {
+            finish_segment(&mut segments, &mut current);
+            previous = None;
             continue;
         }
-        let fg = hsla(if cell.decor.inverse { cell.background } else { cell.foreground });
-        colors.push((text.len(), fg));
-        text.push_str(&cell.text);
-        runs.push(cell_run(cell, fg));
+        if !continues_segment(current.as_ref(), previous, cell) {
+            finish_segment(&mut segments, &mut current);
+            current = Some(RowSegment { col, text: String::new(), runs: Vec::new(), colors: Vec::new() });
+        }
+        append_cell(&mut current, cell);
+        previous = Some(cell);
+        if cell.layout.wide {
+            finish_segment(&mut segments, &mut current);
+            previous = None;
+        }
     }
-    RowText { text, runs, colors }
+    finish_segment(&mut segments, &mut current);
+    RowText { segments }
 }
 
 fn paint_graphics(window: &mut Window, paint: &TerminalPaint<'_>, layers: &[TerminalGraphicLayer]) {
@@ -358,21 +441,25 @@ fn paint_backgrounds(
 fn paint_glyphs(window: &mut Window, paint: &TerminalPaint<'_>, row: &TerminalRow, row_y: Pixels) {
     let geometry = paint.geometry;
     let row_text = row_text(row, geometry.cols);
-    if row_text.text.is_empty() {
-        return;
-    }
-    let font_size = px(f32::from(geometry.cell_h_px));
-    let layout = window.text_system().layout_line(&row_text.text, font_size, &row_text.runs, None);
-    let baseline = baseline_origin(paint.bounds.origin.x, row_y, layout.ascent);
-    for run in &layout.runs {
-        for glyph in &run.glyphs {
-            let color = glyph_color(&row_text.colors, glyph.index, paint.style.theme.foreground);
-            let at = glyph_origin(baseline, glyph.position);
-            let _paint = if glyph.is_emoji {
-                window.paint_emoji(at, run.font_id, glyph.id, font_size)
-            } else {
-                window.paint_glyph(at, run.font_id, glyph.id, font_size, color)
-            };
+    let font_size = px(TERMINAL_FONT_SIZE);
+    for segment in &row_text.segments {
+        let layout = window.text_system().layout_line(&segment.text, font_size, &segment.runs, None);
+        let x = paint.bounds.origin.x + px(f32::from(segment.col) * f32::from(geometry.cell_w_px));
+        let baseline = baseline_origin(x, row_y, layout.ascent);
+        for run in &layout.runs {
+            for glyph in &run.glyphs {
+                let color = glyph_color(&segment.colors, glyph.index, paint.style.theme.foreground);
+                let at = glyph_origin(baseline, glyph.position);
+                #[cfg(test)]
+                PAINTED_GLYPHS.with(|positions| {
+                    positions.borrow_mut().push((f32::from(at.x), f32::from(at.y)));
+                });
+                let _paint = if glyph.is_emoji {
+                    window.paint_emoji(at, run.font_id, glyph.id, font_size)
+                } else {
+                    window.paint_glyph(at, run.font_id, glyph.id, font_size, color)
+                };
+            }
         }
     }
 }

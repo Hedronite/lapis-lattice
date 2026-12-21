@@ -579,6 +579,7 @@ impl GhosttyEngine {
             },
             screen: TerminalScreenModes {
                 sgr_mouse: read_mode(&api, terminal, 1006),
+                sgr_pixels: read_mode(&api, terminal, 1016),
                 alternate_screen: read_mode(&api, terminal, 1049),
             },
             kitty_keyboard_flags: flags,
