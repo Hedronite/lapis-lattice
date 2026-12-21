@@ -45,6 +45,56 @@ class GhosttyRuntimeTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_build_environment_isolates_git_discovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            extract = root / "extract"
+            global_cache = root / "global"
+            overrides = {
+                "GIT_DIR": str(root / "leak.git"),
+                "GIT_WORK_TREE": str(root / "leak-worktree"),
+                "GIT_INDEX_FILE": str(root / "leak-index"),
+                "GIT_COMMON_DIR": str(root / "leak-common"),
+                "GIT_CEILING_DIRECTORIES": str(root),
+            }
+            previous = {key: os.environ.get(key) for key in overrides}
+            try:
+                os.environ.update(overrides)
+                environment = MODULE.build_environment(extract, global_cache)
+            finally:
+                for key, value in previous.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+            for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+                self.assertNotIn(key, environment)
+            self.assertEqual(environment["GIT_CEILING_DIRECTORIES"], str(extract))
+            self.assertEqual(environment["ZIG_GLOBAL_CACHE_DIR"], str(global_cache))
+
+    def test_zig_build_command_pins_lib_version_string(self):
+        command = MODULE.zig_build_command(
+            Path("/zig"), Path("/prefix"), Path("/deps"), "aarch64-macos", Path("/cache")
+        )
+        self.assertIn(f"-Dlib-version-string={MODULE.VERSION}", command)
+
+    def test_publish_stage_preserves_relative_symlinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / "stage"
+            lib = stage / "lib"
+            lib.mkdir(parents=True)
+            (lib / "libghostty-vt.1.1.0.dylib").write_bytes(b"library")
+            os.symlink("libghostty-vt.1.1.0.dylib", lib / "libghostty-vt.1.dylib")
+            os.symlink("libghostty-vt.1.dylib", lib / "libghostty-vt.dylib")
+            out = root / "out"
+            MODULE.publish_stage(stage, out)
+            self.assertTrue((out / "lib" / "libghostty-vt.1.1.0.dylib").is_file())
+            self.assertTrue((out / "lib" / "libghostty-vt.1.dylib").is_symlink())
+            self.assertTrue((out / "lib" / "libghostty-vt.dylib").is_symlink())
+            self.assertEqual(os.readlink(out / "lib" / "libghostty-vt.1.dylib"), "libghostty-vt.1.1.0.dylib")
+            self.assertEqual(os.readlink(out / "lib" / "libghostty-vt.dylib"), "libghostty-vt.1.dylib")
+
     def test_checksum_mismatch_is_rejected_before_extract(self):
         with self.assertRaises(ValueError):
             MODULE.verify_sha256(b"not the tarball", "0" * 64, "fixture")

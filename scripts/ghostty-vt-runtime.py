@@ -121,6 +121,37 @@ def extract_archive(data, destination):
             bundle.extractall(destination)
 
 
+def build_environment(extract, global_cache):
+    environment = os.environ.copy()
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        environment.pop(name, None)
+    environment["GIT_CEILING_DIRECTORIES"] = str(extract)
+    environment["ZIG_GLOBAL_CACHE_DIR"] = str(global_cache)
+    return environment
+
+
+def zig_build_command(zig, prefix, deps_dir, target, local_cache):
+    return [
+        str(zig),
+        "build",
+        "--prefix",
+        str(prefix),
+        "--system",
+        str(deps_dir),
+        "-Doptimize=ReleaseFast",
+        "-Dcpu=baseline",
+        "-Dstrip=true",
+        f"-Dtarget={target}",
+        f"-Dlib-version-string={VERSION}",
+        "--cache-dir",
+        str(local_cache),
+    ]
+
+
+def publish_stage(stage, out_dir):
+    shutil.copytree(stage, out_dir, symlinks=True)
+
+
 def stage_runtime(prefix, license_path, stage, target, include_static, metadata):
     real_name, links = library_names(target)
     installed_lib = Path(prefix) / "lib"
@@ -181,7 +212,7 @@ def build_runtime(out_dir, cache_dir=None, target=None, include_static=False, zi
     download_cache = Path(cache_dir).absolute() / "downloads" if cache_dir else None
     source_data = fetch_checked(SOURCE_URL, SOURCE_SHA256, download_cache, "libghostty-vt-1.1.0.tar.gz")
     deps_data = fetch_checked(DEPS_URL, DEPS_SHA256, download_cache, "libghostty-vt-1.1.0-deps.tar.gz")
-    with tempfile.TemporaryDirectory(prefix=".ghostty-vt-stage-", dir=out_dir.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="ghostty-vt-stage-") as temporary:
         work = Path(temporary)
         extract = work / "extract"
         extract.mkdir()
@@ -196,31 +227,15 @@ def build_runtime(out_dir, cache_dir=None, target=None, include_static=False, zi
         global_cache = work / "zig-global-cache"
         local_cache.mkdir()
         global_cache.mkdir()
-        command = [
-            str(zig),
-            "build",
-            "--prefix",
-            str(prefix),
-            "--system",
-            str(deps_dir),
-            "-Doptimize=ReleaseFast",
-            "-Dcpu=baseline",
-            "-Dstrip=true",
-            f"-Dtarget={target}",
-            "--cache-dir",
-            str(local_cache),
-        ]
-        environment = os.environ.copy()
-        environment["ZIG_GLOBAL_CACHE_DIR"] = str(global_cache)
+        command = zig_build_command(zig, prefix, deps_dir, target, local_cache)
+        environment = build_environment(extract, global_cache)
         result = subprocess.run(command, cwd=source_dir, env=environment, capture_output=True, text=True)
         if result.returncode != 0:
             raise ValueError(f"zig build failed ({result.returncode}): {result.stderr[-2000:]}")
         stage = work / "runtime"
         stage.mkdir()
         manifest = stage_runtime(prefix, source_dir / "LICENSE", stage, target, include_static, {})
-        out_dir.mkdir()
-        for entry in stage.iterdir():
-            shutil.move(str(entry), out_dir / entry.name)
+        publish_stage(stage, out_dir)
     return manifest
 
 
