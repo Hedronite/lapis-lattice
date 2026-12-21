@@ -456,38 +456,6 @@ mod desktop_tests {
         assert!(text.contains("in"), "interrupted read retried: {text:?}");
         assert!(!text.contains("bad"), "non-interrupted error stops reader: {text:?}");
     }
-}
-
-mod stub_tests {
-    use super::*;
-
-    /// # Panics
-    /// Panics only when a test or invariant assertion fails.
-    #[test]
-    fn stub_manager_returns_clear_errors_on_every_operation() {
-        let mut manager = super::stub::TerminalRuntime::new();
-        let request = TerminalSpawnRequest::default();
-        assert_eq!(manager.spawn(&request).expect_err("stub"), DESKTOP_ONLY);
-        assert_eq!(manager.write(TerminalId(1), b"x").expect_err("stub"), DESKTOP_ONLY);
-        assert_eq!(manager.resize(TerminalId(1), 80, 24, 8, 16).expect_err("stub"), DESKTOP_ONLY);
-        assert_eq!(manager.snapshot(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
-        assert_eq!(manager.close(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
-    }
-
-    #[cfg(not(feature = "desktop"))]
-    /// # Panics
-    /// Panics only when a test or invariant assertion fails.
-    #[test]
-    fn non_desktop_manager_and_service_return_clear_errors() {
-        let mut manager = TerminalManager::new();
-        let request = TerminalSpawnRequest::default();
-        assert_eq!(manager.spawn(&request).expect_err("stub"), DESKTOP_ONLY);
-        assert_eq!(manager.write(TerminalId(1), b"x").expect_err("stub"), DESKTOP_ONLY);
-        assert_eq!(manager.resize(TerminalId(1), 80, 24, 8, 16).expect_err("stub"), DESKTOP_ONLY);
-        assert_eq!(manager.snapshot(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
-        assert_eq!(manager.close(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
-        assert_eq!(caps_for_setting(TerminalEngineKind::Auto).expect_err("stub"), DESKTOP_ONLY);
-    }
     /// # Panics
     /// Panics only when a test assertion fails.
     #[test]
@@ -525,5 +493,37 @@ mod stub_tests {
         assert_eq!(discover::child_tmpdir(Some(data)), data.join("tmp"));
         let expected = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
         assert_eq!(discover::child_tmpdir(None), expected);
+    }
+}
+
+mod stub_tests {
+    use super::*;
+
+    /// # Panics
+    /// Panics only when a test or invariant assertion fails.
+    #[test]
+    fn stub_manager_returns_clear_errors_on_every_operation() {
+        let mut manager = super::stub::TerminalRuntime::new();
+        let request = TerminalSpawnRequest::default();
+        assert_eq!(manager.spawn(&request).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.write(TerminalId(1), b"x").expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.resize(TerminalId(1), 80, 24, 8, 16).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.snapshot(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.close(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
+    }
+
+    #[cfg(not(feature = "desktop"))]
+    /// # Panics
+    /// Panics only when a test or invariant assertion fails.
+    #[test]
+    fn non_desktop_manager_and_service_return_clear_errors() {
+        let mut manager = TerminalManager::new();
+        let request = TerminalSpawnRequest::default();
+        assert_eq!(manager.spawn(&request).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.write(TerminalId(1), b"x").expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.resize(TerminalId(1), 80, 24, 8, 16).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.snapshot(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(manager.close(TerminalId(1)).expect_err("stub"), DESKTOP_ONLY);
+        assert_eq!(caps_for_setting(TerminalEngineKind::Auto).expect_err("stub"), DESKTOP_ONLY);
     }
 }
