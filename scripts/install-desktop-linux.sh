@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Install the Lapis desktop binary, optional PDFium runtime, icon and .desktop entry.
+# Install the Lapis desktop binary, optional PDFium/libghostty-vt runtimes, icon and .desktop entry.
 set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: install-desktop-linux.sh [--binary PATH] [--pdfium-dir DIR]
+Usage: install-desktop-linux.sh [--binary PATH] [--pdfium-dir DIR] [--ghostty-vt-dir DIR]
 
 Install the Linux desktop app for the current user:
   binary    -> ${LAPIS_BIN:-$HOME/.local/bin}/lapis
   PDFium    -> sibling libpdfium.so and pdfium/{licenses,pdfium-runtime.json} when provided
+  Ghostty   -> sibling libghostty-vt.so.1.1.0 + .so.1/.so symlinks + LICENSE when provided
   icon      -> ${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/1024x1024/apps/lapis.png
   launcher  -> ${XDG_DATA_HOME:-$HOME/.local/share}/applications/lapis.desktop
 
 Options:
   --binary PATH       lapis desktop binary (default: sibling lapis, then target/release/lapis)
   --pdfium-dir DIR    Prepared PDFium runtime directory
+  --ghostty-vt-dir DIR
+                      Prepared libghostty-vt runtime directory (lib/ chain + LICENSE)
   -h, --help          Show this help
 EOF
 }
@@ -23,6 +26,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 binary=""
 pdfium_dir=""
+ghostty_vt_dir=""
 
 while (($#)); do
     case "$1" in
@@ -38,6 +42,12 @@ while (($#)); do
             shift 2
             ;;
         --pdfium-dir=*) pdfium_dir="${1#*=}"; shift ;;
+        --ghostty-vt-dir)
+            [[ $# -ge 2 ]] || { echo "install-desktop-linux: --ghostty-vt-dir needs a path" >&2; exit 2; }
+            ghostty_vt_dir="$2"
+            shift 2
+            ;;
+        --ghostty-vt-dir=*) ghostty_vt_dir="${1#*=}"; shift ;;
         -h|--help) usage; exit 0 ;;
         *)
             echo "install-desktop-linux: unknown argument: $1" >&2
@@ -87,6 +97,51 @@ elif [[ -f "$binary_dir/libpdfium.so" ]]; then
     fi
 fi
 
+ghostty_vt_src_dir=""
+ghostty_vt_license=""
+if [[ -n "$ghostty_vt_dir" ]]; then
+    if [[ ! -d "$ghostty_vt_dir" ]]; then
+        echo "install-desktop-linux: libghostty-vt directory not found: $ghostty_vt_dir" >&2
+        exit 1
+    fi
+    ghostty_vt_dir="$(cd "$ghostty_vt_dir" && pwd)"
+    ghostty_vt_src_dir="$ghostty_vt_dir/lib"
+    if [[ ! -d "$ghostty_vt_src_dir" ]]; then
+        ghostty_vt_src_dir="$ghostty_vt_dir"
+    fi
+    for candidate in "$ghostty_vt_dir/LICENSE" "$ghostty_vt_dir/lib/LICENSE" "$ghostty_vt_dir/libghostty-vt-LICENSE"; do
+        if [[ -f "$candidate" ]]; then
+            ghostty_vt_license="$candidate"
+            break
+        fi
+    done
+elif [[ -f "$binary_dir/libghostty-vt.so.1.1.0" ]]; then
+    ghostty_vt_src_dir="$binary_dir"
+    for candidate in "$binary_dir/libghostty-vt-LICENSE" "$binary_dir/licenses/libghostty-vt-LICENSE"; do
+        if [[ -f "$candidate" ]]; then
+            ghostty_vt_license="$candidate"
+            break
+        fi
+    done
+fi
+if [[ -n "$ghostty_vt_src_dir" ]]; then
+    if [[ ! -f "$ghostty_vt_src_dir/libghostty-vt.so.1.1.0" ||
+          ! -L "$ghostty_vt_src_dir/libghostty-vt.so.1" ||
+          ! -L "$ghostty_vt_src_dir/libghostty-vt.so" ]]; then
+        echo "install-desktop-linux: libghostty-vt needs libghostty-vt.so.1.1.0 and .so.1/.so symlinks" >&2
+        exit 1
+    fi
+    if [[ "$(readlink "$ghostty_vt_src_dir/libghostty-vt.so.1")" != "libghostty-vt.so.1.1.0" ||
+          "$(readlink "$ghostty_vt_src_dir/libghostty-vt.so")" != "libghostty-vt.so.1" ]]; then
+        echo "install-desktop-linux: libghostty-vt symlink chain must be relative and versioned" >&2
+        exit 1
+    fi
+    if [[ -z "$ghostty_vt_license" ]]; then
+        echo "install-desktop-linux: libghostty-vt LICENSE not found" >&2
+        exit 1
+    fi
+fi
+
 icon=""
 for candidate in \
     "$script_dir/assets/lapis-app-icon.png" \
@@ -124,6 +179,7 @@ data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 apps_dir="$data_home/applications"
 icon_dir="$data_home/icons/hicolor/1024x1024/apps"
 mkdir -p "$bin_dir" "$apps_dir" "$icon_dir"
+bin_dir="$(cd "$bin_dir" && pwd)"
 install -m 0755 "$binary" "$bin_dir/lapis"
 
 if [[ -n "$lib_src" ]]; then
@@ -132,6 +188,18 @@ if [[ -n "$lib_src" ]]; then
     rm -rf "$bin_dir/pdfium/licenses"
     cp -R "$licenses_src" "$bin_dir/pdfium/licenses"
     install -m 0644 "$manifest_src" "$bin_dir/pdfium/pdfium-runtime.json"
+fi
+
+if [[ -n "$ghostty_vt_src_dir" ]]; then
+    if [[ "$ghostty_vt_src_dir" != "$bin_dir" ]]; then
+        install -m 0755 "$ghostty_vt_src_dir/libghostty-vt.so.1.1.0" "$bin_dir/libghostty-vt.so.1.1.0"
+        rm -f "$bin_dir/libghostty-vt.so.1" "$bin_dir/libghostty-vt.so"
+        ln -s libghostty-vt.so.1.1.0 "$bin_dir/libghostty-vt.so.1"
+        ln -s libghostty-vt.so.1 "$bin_dir/libghostty-vt.so"
+    fi
+    if [[ "$ghostty_vt_license" != "$bin_dir/libghostty-vt-LICENSE" ]]; then
+        install -m 0644 "$ghostty_vt_license" "$bin_dir/libghostty-vt-LICENSE"
+    fi
 fi
 
 install -m 0644 "$icon" "$icon_dir/lapis.png"

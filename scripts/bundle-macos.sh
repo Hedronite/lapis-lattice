@@ -7,13 +7,16 @@ usage() {
 Usage: bundle-macos.sh --binary PATH [OPTIONS]
 
 Build Lapis.app with all ten macOS icon sizes, an Info.plist, optional PDFium
-runtime, and nested ad-hoc code signatures.
+and libghostty-vt runtimes, and nested ad-hoc code signatures.
 
 Options:
   --binary PATH       Desktop-enabled arm64 `lapis` binary (required)
   --version SEMVER    Bundle version (default: version from Cargo.toml)
   --pdfium-dir DIR    Prepared PDFium runtime directory
                       (libpdfium.dylib, licenses/, pdfium-runtime.json)
+  --ghostty-vt-dir DIR
+                      Prepared libghostty-vt runtime directory from
+                      ghostty-vt-runtime.py (lib/ symlink chain + LICENSE)
   --out PATH          Output bundle path (default: dist/Lapis.app)
   --install           Install to /Applications/Lapis.app unless --out is given
   -h, --help          Show this help
@@ -25,6 +28,7 @@ repo_root="$(cd "$script_dir/.." && pwd)"
 binary=""
 version=""
 pdfium_dir=""
+ghostty_vt_dir=""
 out=""
 out_set=0
 install_app=0
@@ -49,6 +53,12 @@ while (($#)); do
             shift 2
             ;;
         --pdfium-dir=*) pdfium_dir="${1#*=}"; shift ;;
+        --ghostty-vt-dir)
+            [[ $# -ge 2 ]] || { echo "bundle-macos: --ghostty-vt-dir needs a path" >&2; exit 2; }
+            ghostty_vt_dir="$2"
+            shift 2
+            ;;
+        --ghostty-vt-dir=*) ghostty_vt_dir="${1#*=}"; shift ;;
         --out)
             [[ $# -ge 2 ]] || { echo "bundle-macos: --out needs a path" >&2; exit 2; }
             out="$2"
@@ -101,6 +111,39 @@ if [[ -n "$pdfium_dir" ]]; then
     if [[ ! -f "$pdfium_dir/libpdfium.dylib" || ! -d "$pdfium_dir/licenses" ||
           ! -f "$pdfium_dir/pdfium-runtime.json" ]]; then
         echo "bundle-macos: PDFium directory needs libpdfium.dylib, licenses/, and pdfium-runtime.json" >&2
+        exit 1
+    fi
+fi
+vt_lib_dir=""
+vt_license=""
+if [[ -n "$ghostty_vt_dir" ]]; then
+    if [[ ! -d "$ghostty_vt_dir" ]]; then
+        echo "bundle-macos: libghostty-vt directory not found: $ghostty_vt_dir" >&2
+        exit 1
+    fi
+    ghostty_vt_dir="$(cd "$ghostty_vt_dir" && pwd)"
+    vt_lib_dir="$ghostty_vt_dir/lib"
+    if [[ ! -d "$vt_lib_dir" ]]; then
+        vt_lib_dir="$ghostty_vt_dir"
+    fi
+    if [[ ! -f "$vt_lib_dir/libghostty-vt.1.1.0.dylib" || ! -L "$vt_lib_dir/libghostty-vt.1.dylib" ||
+          ! -L "$vt_lib_dir/libghostty-vt.dylib" ]]; then
+        echo "bundle-macos: libghostty-vt directory needs libghostty-vt.1.1.0.dylib and .1/.dylib symlinks" >&2
+        exit 1
+    fi
+    if [[ "$(readlink "$vt_lib_dir/libghostty-vt.1.dylib")" != "libghostty-vt.1.1.0.dylib" ||
+          "$(readlink "$vt_lib_dir/libghostty-vt.dylib")" != "libghostty-vt.1.dylib" ]]; then
+        echo "bundle-macos: libghostty-vt symlink chain must be relative and versioned" >&2
+        exit 1
+    fi
+    for candidate in "$ghostty_vt_dir/LICENSE" "$ghostty_vt_dir/libghostty-vt-LICENSE" "$vt_lib_dir/LICENSE"; do
+        if [[ -f "$candidate" ]]; then
+            vt_license="$candidate"
+            break
+        fi
+    done
+    if [[ -z "$vt_license" ]]; then
+        echo "bundle-macos: libghostty-vt LICENSE not found in $ghostty_vt_dir" >&2
         exit 1
     fi
 fi
@@ -188,12 +231,27 @@ if [[ -n "$pdfium_dir" ]]; then
     install -m 0644 "$pdfium_dir/pdfium-runtime.json" "$resources/pdfium/pdfium-runtime.json"
 fi
 
+if [[ -n "$ghostty_vt_dir" ]]; then
+    install -m 0755 "$vt_lib_dir/libghostty-vt.1.1.0.dylib" "$frameworks/libghostty-vt.1.1.0.dylib"
+    ln -sfn libghostty-vt.1.1.0.dylib "$frameworks/libghostty-vt.1.dylib"
+    ln -sfn libghostty-vt.1.dylib "$frameworks/libghostty-vt.dylib"
+    mkdir -p "$resources/licenses"
+    install -m 0644 "$vt_license" "$resources/licenses/libghostty-vt-LICENSE"
+fi
+
 if [[ -n "$pdfium_dir" ]]; then
     codesign --force --sign - "$frameworks/libpdfium.dylib" >/dev/null
+fi
+if [[ -n "$ghostty_vt_dir" ]]; then
+    codesign --force --sign - "$frameworks/libghostty-vt.1.1.0.dylib" >/dev/null
 fi
 codesign --force --sign - "$macos/lapis" >/dev/null
 codesign --force --sign - "$stage" >/dev/null
 codesign --verify --deep --strict "$stage"
+if [[ -n "$(find "$stage" -type f -name nu -print -quit)" ]]; then
+    echo "bundle-macos: refusing to bundle a nu binary; it is installed lazily" >&2
+    exit 1
+fi
 
 mkdir -p "$(dirname "$out")"
 rm -rf "$out"
